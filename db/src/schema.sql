@@ -89,14 +89,6 @@ CREATE TABLE domain_token_lease (
 CREATE INDEX idx_domain_token_lease_domain ON domain_token_lease(domain);
 CREATE INDEX idx_domain_token_lease_until ON domain_token_lease(leased_until);
 
-CREATE TABLE snapshot (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  data TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE INDEX idx_snapshot_created_at ON snapshot(created_at DESC);
-
 CREATE TABLE deck (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -130,3 +122,29 @@ CREATE TABLE delta (
   FOREIGN KEY(revision_id) REFERENCES revision(id) ON DELETE CASCADE,
   FOREIGN KEY(card_id) REFERENCES card(id) ON DELETE RESTRICT
 );
+
+CREATE TABLE workspace (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE operation (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent_id INTEGER,
+  -- e.g., jsonb('["moveCard", [0, 1], [1, 0]]')
+  command BLOB NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY(parent_id) REFERENCES operation(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE session (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id INTEGER NOT NULL,
+  operation_id INTEGER,
+  rewind INTEGER NOT NULL DEFAULT (0),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY(workspace_id) REFERENCES workspace(id) ON DELETE CASCADE,
+  FOREIGN KEY(operation_id) REFERENCES operation(id) ON DELETE RESTRICT
+);
+
+CREATE INDEX idx_session_workspace_id ON session(workspace_id);

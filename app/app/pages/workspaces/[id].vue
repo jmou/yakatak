@@ -1,8 +1,37 @@
 <script setup lang="ts">
 import * as actions from "@/lib/actions";
-import { useScroll } from "@vueuse/core";
+import { useScroll, whenever } from "@vueuse/core";
 
 const store = useCardsStore();
+
+// Initializing a session with the Vue component is awkward.
+const route = useRoute();
+const { data: sessionData } = useFetch("/api/sessions", {
+  method: "POST",
+  body: { workspaceId: parseInt(route.params.id as string) },
+});
+// TODO poor error handling / loading state
+const sessionId = computed(() => sessionData.value?.id ?? -1);
+whenever(sessionData, async (session) => {
+  const commands = session.operations as Command[];
+
+  // Preload all revisions into the cache
+  const fetchRevisions = commands
+    .filter((cmd) => cmd[0] === "loadDeck")
+    .map(([, , deckId, revisionId]) => $fetch(`/api/decks/${deckId}/revisions/${revisionId}`));
+  for (const revision of await Promise.all(fetchRevisions)) {
+    ctx.value.revisionCache.set(revision.id, revision.cards);
+  }
+
+  // Replay operations
+  for (const forward of commands) {
+    const location = store.currentLocation;
+    const { reverse, revisions } = invokeCommand(ctx.value, forward);
+    const entry: OpLogEntry = { forward, reverse, location };
+    if (revisions.length > 0) entry.revisions = revisions;
+    store.opLog[store.opLogIndex++] = entry;
+  }
+});
 
 const chooser = useTemplateRef("chooser");
 const detailsElem = ref<HTMLElement>();
@@ -99,9 +128,6 @@ const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
   R: () => ["reverseCardsInPile"],
   e: actions.loadPileFromChosenDeck,
 
-  s: actions.takeSnapshot,
-  S: actions.restoreSnapshot,
-
   u: actions.applyOpLogReverse,
   U: actions.applyOpLogForward,
 };
@@ -157,8 +183,23 @@ async function startActionProcessing() {
     const actionFn = pendingActions.shift();
     if (!actionFn) break;
     try {
-      const cmd = await actionFn(ctx.value);
-      if (cmd) await performLoggedCommand(cmd);
+      const command = await actionFn(ctx.value);
+      if (command) {
+        await performLoggedCommand(command);
+
+        // TODO unify opLog and DB session operations behind a common abstraction
+        await $fetch(`/api/sessions/${sessionId.value}/operations`, {
+          method: "POST",
+          body: { command },
+        });
+      } else if (actionFn === actions.applyOpLogForward || actionFn === actions.applyOpLogReverse) {
+        // Hardcoded special case to update session rewind.
+        const rewind = store.opLog.length - store.opLogIndex;
+        await $fetch(`/api/sessions/${sessionId.value}/rewind`, {
+          method: "PUT",
+          body: { rewind },
+        });
+      }
     } catch (err) {
       setStatus("ERROR");
       throw err;

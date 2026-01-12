@@ -133,49 +133,6 @@ export const loadPileFromChosenDeck: UserActionFn = async (ctx) => {
   return ["loadDeck", ctx.store.activePileIndex, deckId, revision.id];
 };
 
-function serializeCard(card: Card) {
-  const { id, url, title, numTiles } = card;
-  return { id, url, title, numTiles };
-}
-
-function serializePile(pile: Pile) {
-  const { name, pickedCardIndex } = pile;
-  const cards = pile.cards.map(serializeCard);
-  return { name, cards, pickedCardIndex };
-}
-
-export const takeSnapshot: UserActionFn = async (ctx) => {
-  ctx.setStatus("Saving...");
-  const { piles, activePileIndex, opLog, opLogIndex } = ctx.store;
-  const body: Snapshot = {
-    piles: piles.map(serializePile),
-    activePileIndex,
-    opLog: opLog.slice(0, opLogIndex),
-  };
-  await $fetch("/api/snapshots", { method: "POST", body });
-  ctx.setStatus("Saved", { transient: true });
-};
-
-export const restoreSnapshot: UserActionFn = async (ctx) => {
-  const { snapshots } = await $fetch("/api/snapshots");
-  const snapshotId = await ctx.ask(
-    "Select snapshot",
-    snapshots.map((s) => s.createdAt),
-    0,
-    snapshots.map((s) => s.id),
-  );
-  if (snapshotId == null) return;
-
-  ctx.setStatus("Loading...");
-  const data = await $fetch(`/api/snapshots/${snapshotId}`);
-  ctx.store.piles = data.piles.map((pile) => ({ ...pile, cards: pile.cards.map(makeCard) }));
-  ctx.store.activePileIndex = data.activePileIndex;
-  // We restore the op log, so the restore operation itself cannot be undone.
-  ctx.store.opLog = data.opLog;
-  ctx.store.opLogIndex = data.opLog.length;
-  ctx.setStatus("Loaded", { transient: true });
-};
-
 function restoreLocationAndRevisions(ctx: ActionContext, entry: OpLogEntry) {
   [ctx.store.activePileIndex, ctx.store.activePile.pickedCardIndex] = entry.location;
   for (const { pileIndex, revisionId } of entry.revisions ?? []) {

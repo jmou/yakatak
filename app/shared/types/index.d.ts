@@ -14,12 +14,3 @@ interface PileData {
   deckId?: number;
   revisionId?: number;
 }
-
-// TODO stop using snapshots
-export interface Snapshot {
-  piles: PileData[];
-  activePileIndex: number;
-  // The actual type depends on Command which is only defined in the client
-  // cards store; it is not accessible here.
-  opLog: unknown[];
-}

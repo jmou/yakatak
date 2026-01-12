@@ -37,10 +37,8 @@ interface File {
   path: string;
 }
 
-interface Snapshot {
-  id: number;
-  createdAt: string;
-}
+// We can't use the actual Command type because it is defined in the app.
+type UnknownCommand = unknown;
 
 export async function ensureDatabaseSchema(db: Database.Database): Promise<void> {
   // Heuristic if database is initialized by looking for card table.
@@ -491,29 +489,124 @@ export class YakatakDb {
     return stmt.get(cardId, tileIndex)?.path;
   }
 
-  listSnapshots(): Snapshot[] {
-    const stmt = this.db.prepare<[], { id: number; created_at: string }>(`
-      SELECT id, created_at
-      FROM snapshot
+  // TODO handle missing workspace
+  createSession(workspaceId: number): { id: number; operations: UnknownCommand[] } {
+    // TODO it is incredibly naive to use the newest session; we should have
+    // more sophisticated reconciliation, or at least present divergent
+    // sessions to the user.
+    const getLatestSession = this.db.prepare<
+      [number],
+      { operation_id: number | null; rewind: number }
+    >(`
+      SELECT operation_id, rewind FROM session
+      WHERE workspace_id = ?
       ORDER BY created_at DESC
+      LIMIT 1
     `);
-    return stmt.all().map((row) => ({ id: row.id, createdAt: row.created_at }));
+
+    const getParentStmt = this.db.prepare<[number], { parent_id: number | null }>(`
+      SELECT parent_id FROM operation WHERE id = ?
+    `);
+
+    const insertStmt = this.db.prepare<[number, number | null], { id: number }>(`
+      INSERT INTO session (workspace_id, operation_id)
+      VALUES (?, ?)
+      RETURNING id
+    `);
+
+    const getOperationsStmt = this.db.prepare<[number], { command: string }>(`
+      WITH RECURSIVE ancestors AS (
+        SELECT id, parent_id, command
+        FROM operation
+        WHERE id = ?
+        UNION ALL
+        SELECT o.id, o.parent_id, o.command
+        FROM operation o
+        JOIN ancestors a ON o.id = a.parent_id
+      )
+      SELECT json(command) AS command
+      FROM ancestors
+      ORDER BY id
+    `);
+
+    const transaction = this.db.transaction(() => {
+      const latestSession = getLatestSession.get(workspaceId);
+      const rewind = latestSession?.rewind ?? 0;
+      let operationId = latestSession?.operation_id ?? null;
+      for (let i = 0; i < rewind && operationId != null; i++) {
+        operationId = getParentStmt.get(operationId)?.parent_id ?? null;
+      }
+
+      const operations =
+        operationId != null
+          ? getOperationsStmt.all(operationId).map((row) => JSON.parse(row.command))
+          : [];
+
+      const { id } = insertStmt.get(workspaceId, operationId)!;
+
+      return { id, operations };
+    });
+
+    return transaction();
   }
 
-  getSnapshot(id: number): {} | undefined {
-    const stmt = this.db.prepare<[number], { data: string }>(
-      "SELECT data FROM snapshot WHERE id = ?",
-    );
-    const row = stmt.get(id);
-    return row ? JSON.parse(row.data) : undefined;
+  setSessionRewind(sessionId: number, rewind: number): void {
+    const stmt = this.db.prepare<[number, number], void>(`
+      UPDATE session SET rewind = ? WHERE id = ?
+    `);
+    stmt.run(rewind, sessionId);
   }
 
-  saveSnapshot(data: {}): void {
-    const stmt = this.db.prepare<[string], void>(`
-      INSERT INTO snapshot (data)
-      VALUES (?)
-      ON CONFLICT(id) DO UPDATE SET data = excluded.data
+  // TODO protect from writing a command to an inconsistent session
+  appendSessionOperation(sessionId: number, command: UnknownCommand): { id: number } | undefined {
+    const getSessionStmt = this.db.prepare<
+      [number],
+      { operation_id: number | null; rewind: number }
+    >(`
+      SELECT operation_id, rewind FROM session WHERE id = ?
     `);
-    stmt.run(JSON.stringify(data));
+
+    const getParentAtRewindStmt = this.db.prepare<[number, number], { id: number }>(`
+      WITH RECURSIVE ancestors AS (
+        SELECT id, parent_id, 0 AS depth
+        FROM operation
+        WHERE id = ?
+        UNION ALL
+        SELECT o.id, o.parent_id, a.depth + 1
+        FROM operation o
+        JOIN ancestors a ON o.id = a.parent_id
+        WHERE a.depth < ?
+      )
+      SELECT id FROM ancestors
+      ORDER BY depth DESC
+      LIMIT 1
+    `);
+
+    const createOperationStmt = this.db.prepare<[number | null, string], { id: number }>(`
+      INSERT INTO operation (parent_id, command)
+      VALUES (?, jsonb(?))
+      RETURNING id
+    `);
+
+    const updateSessionStmt = this.db.prepare<[number, number], void>(`
+      UPDATE session SET operation_id = ?, rewind = 0 WHERE id = ?
+    `);
+
+    const transaction = this.db.transaction(() => {
+      const session = getSessionStmt.get(sessionId);
+      if (!session) return undefined;
+
+      let parentId: number | null = session.operation_id;
+      if (session.rewind > 0 && parentId != null) {
+        parentId = getParentAtRewindStmt.get(parentId, session.rewind)?.id ?? null;
+      }
+
+      const operation = createOperationStmt.get(parentId, JSON.stringify(command))!;
+      updateSessionStmt.run(operation.id, sessionId);
+
+      return { id: operation.id };
+    });
+
+    return transaction();
   }
 }
