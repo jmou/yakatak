@@ -61,7 +61,6 @@ const ctx = computed<ActionContext>(() => ({
   revisionCache: new Map(),
   setStatus,
   ask: chooser.value!.ask,
-  viewTransition,
 }));
 
 const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
@@ -107,6 +106,10 @@ const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
   U: actions.applyOpLogForward,
 };
 
+function shouldViewTransition(forward: Command) {
+  return forward[0] === "moveCard";
+}
+
 async function pushDelta(pile: Pile, card: Card | null, position: number, oldPosition?: number) {
   if (pile.deckId == null || pile.revisionId == null) return;
   const { deckId, revisionId } = pile;
@@ -120,11 +123,9 @@ async function pushDelta(pile: Pile, card: Card | null, position: number, oldPos
 async function performLoggedCommand(forward: Command) {
   const location = store.currentLocation;
 
-  // TODO less hacky way to determine whether to use a view transition
-  const { reverse, revisions } =
-    forward[0] === "moveCard"
-      ? await viewTransition(() => invokeCommand(ctx.value, forward))
-      : invokeCommand(ctx.value, forward);
+  const { reverse, revisions } = shouldViewTransition(forward)
+    ? await viewTransition(() => invokeCommand(ctx.value, forward))
+    : invokeCommand(ctx.value, forward);
 
   // TODO poor encapsulation
   if (forward[0] === "moveCard") {
