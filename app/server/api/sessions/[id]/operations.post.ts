@@ -13,4 +13,6 @@ export default defineEventHandler(async (event) => {
   if (!operation) {
     throw createError({ statusCode: 404, message: "Session not found" });
   }
+
+  return { ok: true };
 });

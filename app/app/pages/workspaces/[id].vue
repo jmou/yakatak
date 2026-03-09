@@ -4,17 +4,13 @@ import { useScroll, whenever } from "@vueuse/core";
 
 const store = useCardsStore();
 
-// Initializing a session with the Vue component is awkward.
 const route = useRoute();
-const { data: sessionData } = useFetch("/api/sessions", {
-  method: "POST",
-  body: { workspaceId: parseInt(route.params.id as string) },
-});
-// TODO poor error handling / loading state
-const sessionId = computed(() => sessionData.value?.id ?? -1);
-whenever(sessionData, async (session) => {
-  const commands = session.operations as Command[];
+const workspaceId = parseInt(route.params.id as string);
+const { initialOperations, pending, error, pushOperation, opLogReverse, opLogForward } =
+  useWorkspaceSession(workspaceId);
 
+// TODO poor error handling / loading state
+whenever(initialOperations, async (commands) => {
   // Preload all revisions into the cache
   const fetchRevisions = commands
     .filter((cmd) => cmd[0] === "loadDeck")
@@ -27,9 +23,7 @@ whenever(sessionData, async (session) => {
   for (const forward of commands) {
     const location = store.currentLocation;
     const { reverse, revisions } = invokeCommand(ctx.value, forward);
-    const entry: OpLogEntry = { forward, reverse, location };
-    if (revisions.length > 0) entry.revisions = revisions;
-    store.opLog[store.opLogIndex++] = entry;
+    pushOperation(forward, reverse, location, revisions, { persist: false });
   }
 });
 
@@ -46,10 +40,6 @@ watch(
     nextTick(() => (scrollY.value = newCard?.scrollY ?? 0));
   },
 );
-
-// TODO restore initial loading
-const pending = ref(false);
-const error = ref();
 
 const status = ref("");
 let statusTimer: ReturnType<typeof setTimeout> | null = null;
@@ -90,6 +80,8 @@ const ctx = computed<ActionContext>(() => ({
   revisionCache: new Map(),
   setStatus,
   ask: chooser.value!.ask,
+  opLogReverse,
+  opLogForward,
 }));
 
 const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
@@ -136,19 +128,6 @@ function shouldViewTransition(forward: Command) {
   return forward[0] === "moveCard";
 }
 
-async function performLoggedCommand(forward: Command) {
-  const location = store.currentLocation;
-
-  const { reverse, revisions } = shouldViewTransition(forward)
-    ? await viewTransition(() => invokeCommand(ctx.value, forward))
-    : invokeCommand(ctx.value, forward);
-
-  store.opLog.splice(store.opLogIndex);
-  const entry: OpLogEntry = { forward, reverse, location };
-  if (revisions.length > 0) entry.revisions = revisions;
-  store.opLog[store.opLogIndex++] = entry;
-}
-
 // FIFO to serialize actions.
 const pendingActions: UserActionFn[] = [];
 let processingPromise: Promise<void> | null = null;
@@ -158,22 +137,15 @@ async function startActionProcessing() {
     const actionFn = pendingActions.shift();
     if (!actionFn) break;
     try {
-      const command = await actionFn(ctx.value);
-      if (command) {
-        await performLoggedCommand(command);
+      const forward = await actionFn(ctx.value);
+      if (forward) {
+        const location = store.currentLocation;
 
-        // TODO unify opLog and DB session operations behind a common abstraction
-        await $fetch(`/api/sessions/${sessionId.value}/operations`, {
-          method: "POST",
-          body: { command },
-        });
-      } else if (actionFn === actions.applyOpLogForward || actionFn === actions.applyOpLogReverse) {
-        // Hardcoded special case to update session rewind.
-        const rewind = store.opLog.length - store.opLogIndex;
-        await $fetch(`/api/sessions/${sessionId.value}/rewind`, {
-          method: "PUT",
-          body: { rewind },
-        });
+        const { reverse, revisions } = shouldViewTransition(forward)
+          ? await viewTransition(() => invokeCommand(ctx.value, forward))
+          : invokeCommand(ctx.value, forward);
+
+        pushOperation(forward, reverse, location, revisions);
       }
     } catch (err) {
       setStatus("ERROR");

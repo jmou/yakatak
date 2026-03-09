@@ -26,15 +26,6 @@ export interface PileRevision {
   revisionId: number;
 }
 
-// The operation (or undo) log stores pairs of Commands that built up the
-// current state or can be reversed in sequence to revert to a previous state.
-export interface OpLogEntry {
-  forward: Command;
-  reverse: Command;
-  location: CardLocation;
-  revisions?: PileRevision[];
-}
-
 export const PILE_DISCARD = 0;
 export const PILE_START = 1;
 
@@ -45,8 +36,6 @@ function newPile(): Pile {
 export const useCardsStore = defineStore("cards", () => {
   const piles = ref([newPile(), newPile()]);
   const activePileIndex = ref(PILE_START);
-  const opLog = ref<OpLogEntry[]>([]);
-  const opLogIndex = ref(0);
   const dirtyPiles = shallowRef<PileRevision[]>([]);
 
   const activePile = computed(() => checked(piles.value[activePileIndex.value]));
@@ -85,8 +74,6 @@ export const useCardsStore = defineStore("cards", () => {
     // state
     piles,
     activePileIndex,
-    opLog,
-    opLogIndex,
     dirtyPiles,
 
     // getters

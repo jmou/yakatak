@@ -133,27 +133,29 @@ export const loadPileFromChosenDeck: UserActionFn = async (ctx) => {
   return ["loadDeck", ctx.store.activePileIndex, deckId, revision.id];
 };
 
-function restoreLocationAndRevisions(ctx: ActionContext, entry: OpLogEntry) {
-  [ctx.store.activePileIndex, ctx.store.activePile.pickedCardIndex] = entry.location;
-  for (const { pileIndex, revisionId } of entry.revisions ?? []) {
+function restoreLocationAndRevisions(
+  ctx: ActionContext,
+  location: CardLocation,
+  revisions?: PileRevision[],
+) {
+  [ctx.store.activePileIndex, ctx.store.activePile.pickedCardIndex] = location;
+  for (const { pileIndex, revisionId } of revisions ?? []) {
     checked(ctx.store.piles[pileIndex]).revisionId = revisionId;
   }
 }
 
 export const applyOpLogReverse: UserActionFn = async (ctx) => {
-  const entry = ctx.store.opLog[ctx.store.opLogIndex - 1];
+  const entry = ctx.opLogReverse();
   if (!entry) return;
 
   invokeCommand(ctx, entry.reverse);
-  restoreLocationAndRevisions(ctx, entry);
-  ctx.store.opLogIndex--;
+  restoreLocationAndRevisions(ctx, entry.location, entry.revisions);
 };
 
 export const applyOpLogForward: UserActionFn = async (ctx) => {
-  const entry = ctx.store.opLog[ctx.store.opLogIndex];
+  const entry = ctx.opLogForward();
   if (!entry) return;
 
-  restoreLocationAndRevisions(ctx, entry);
+  restoreLocationAndRevisions(ctx, entry.location, entry.revisions);
   invokeCommand(ctx, entry.forward);
-  ctx.store.opLogIndex++;
 };
