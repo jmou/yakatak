@@ -2,7 +2,6 @@ packages:
   - app
   - collector
   - db
-  - extension
 
 ignoredBuiltDependencies:
   - '@parcel/watcher'
