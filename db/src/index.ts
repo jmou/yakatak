@@ -407,62 +407,6 @@ export class YakatakDb {
     return transaction();
   }
 
-  appendDelta(
-    deckId: number,
-    revisionId: number,
-    position: number,
-    oldPosition: number | null,
-    cardId: number | null,
-  ) {
-    // TODO check that revision.deck_id = deckId
-    const stmt = this.db.prepare<[number, number, number | null, number | null], void>(`
-      INSERT INTO delta (revision_id, position, old_position, card_id)
-      VALUES (?, ?, ?, ?)
-    `);
-
-    stmt.run(revisionId, position, oldPosition, cardId);
-  }
-
-  getDeltas(decks: { deckId: number; revisionId: number }[], sinceDeltaId: number) {
-    const stmt = this.db.prepare<
-      [string, number],
-      {
-        id: number;
-        deck_id: number;
-        revision_id: number;
-        position: number;
-        old_position: number | null;
-        url: string | null;
-      }
-    >(`
-      SELECT
-        delta.id,
-        deck.id AS deck_id,
-        revision.id AS revision_id,
-        delta.position,
-        delta.old_position,
-        card.url
-      FROM delta
-      JOIN revision ON revision.id = delta.revision_id
-      JOIN deck ON deck.id = revision.deck_id
-      JOIN json_each(?) j
-        ON deck.id = json_extract(j.value, '$.deckId')
-        AND revision.id = json_extract(j.value, '$.revisionId')
-      LEFT JOIN card ON card.id = delta.card_id
-      WHERE delta.id >= ?
-      ORDER BY delta.id
-      `);
-
-    return stmt.all(JSON.stringify(decks), sinceDeltaId).map((row) => ({
-      id: row.id,
-      deckId: row.deck_id,
-      revisionId: row.revision_id,
-      position: row.position,
-      oldPosition: row.old_position,
-      url: row.url,
-    }));
-  }
-
   getThumbnailPath(cardId: number): string | undefined {
     const stmt = this.db.prepare<[number], File>(`
       SELECT file.path

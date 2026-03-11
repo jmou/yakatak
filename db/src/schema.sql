@@ -109,20 +109,6 @@ CREATE TABLE revision (
   FOREIGN KEY(card_set_id) REFERENCES card_set(id) ON DELETE RESTRICT
 );
 
--- insert: card_id IS NOT NULL AND old_position IS NULL
--- move/replace: card_id IS NOT NULL AND old_position IS NOT NULL
--- delete: card_id IS NULL
-CREATE TABLE delta (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  revision_id INTEGER NOT NULL,
-  position INTEGER NOT NULL,
-  old_position INTEGER,
-  card_id INTEGER,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  FOREIGN KEY(revision_id) REFERENCES revision(id) ON DELETE CASCADE,
-  FOREIGN KEY(card_id) REFERENCES card(id) ON DELETE RESTRICT
-);
-
 CREATE TABLE workspace (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))

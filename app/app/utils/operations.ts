@@ -64,7 +64,6 @@ function reverseCardsInPile(
   const pile = checked(ctx.store.piles[pileIndex]);
   pile.cards.reverse();
   pile.pickedCardIndex = pile.cards.length - 1 - pile.pickedCardIndex;
-  // FIXME doesn't store delta
   ctx.store.markPileDirty(pileIndex);
   return ["reverseCardsInPile", pileIndex];
 }
