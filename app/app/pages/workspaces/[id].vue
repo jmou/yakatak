@@ -128,36 +128,28 @@ function shouldViewTransition(forward: Command) {
   return forward[0] === "moveCard";
 }
 
-// FIFO to serialize actions.
-const pendingActions: UserActionFn[] = [];
-let processingPromise: Promise<void> | null = null;
+let actionQueue: Promise<void> = Promise.resolve();
 
-async function startActionProcessing() {
-  while (true) {
-    const actionFn = pendingActions.shift();
-    if (!actionFn) break;
-    try {
-      const forward = await actionFn(ctx.value);
-      if (forward) {
-        const location = store.currentLocation;
+async function performAction(actionFn: UserActionFn) {
+  try {
+    const forward = await actionFn(ctx.value);
+    if (forward) {
+      const location = store.currentLocation;
 
-        const { reverse, revisions } = shouldViewTransition(forward)
-          ? await viewTransition(() => invokeCommand(ctx.value, forward))
-          : invokeCommand(ctx.value, forward);
+      const { reverse, revisions } = shouldViewTransition(forward)
+        ? await viewTransition(() => invokeCommand(ctx.value, forward))
+        : invokeCommand(ctx.value, forward);
 
-        pushOperation(forward, reverse, location, revisions);
-      }
-    } catch (err) {
-      setStatus("ERROR");
-      throw err;
+      pushOperation(forward, reverse, location, revisions);
     }
+  } catch (err) {
+    setStatus("ERROR");
+    throw err;
   }
-  processingPromise = null;
 }
 
 function dispatchAction(actionFn: UserActionFn) {
-  pendingActions.push(actionFn);
-  if (!processingPromise) processingPromise = startActionProcessing();
+  actionQueue = actionQueue.then(() => performAction(actionFn));
 }
 
 function onKeyDown(event: KeyboardEvent) {
