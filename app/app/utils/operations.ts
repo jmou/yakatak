@@ -57,10 +57,7 @@ function moveCard(
   return ["moveCard", target, source, { followTarget, restorePicked: originalTargetPicked }];
 }
 
-function reverseCardsInPile(
-  ctx: OperationContext,
-  pileIndex: number = ctx.store.activePileIndex,
-): Command {
+function reverseCardsInPile(ctx: OperationContext, pileIndex: number): Command {
   const pile = checked(ctx.store.piles[pileIndex]);
   pile.cards.reverse();
   pile.pickedCardIndex = pile.cards.length - 1 - pile.pickedCardIndex;

@@ -91,8 +91,8 @@ const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
   l: actions.pickCardRight,
 
   H: actions.swapPickedCardLeft,
-  J: actions.swapPickedCardDown,
-  K: actions.swapPickedCardUp,
+  J: actions.swapActivePileDown,
+  K: actions.swapActivePileUp,
   L: actions.swapPickedCardRight,
 
   "^": actions.pickCardFirst,
@@ -117,7 +117,7 @@ const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
   O: (ctx) => ["createPile", ctx.store.activePileIndex],
   n: actions.nameActivePile,
   g: actions.goToChosenPile,
-  R: () => ["reverseCardsInPile"],
+  R: actions.reverseCardsInActivePile,
   e: actions.loadPileFromChosenDeck,
 
   u: actions.applyOpLogReverse,

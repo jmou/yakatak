@@ -60,12 +60,12 @@ export const swapPickedCardRight: UserActionFn = (ctx) => {
   return ["moveCard", source, target, { followTarget: true }];
 };
 
-export const swapPickedCardUp: UserActionFn = (ctx) => {
+export const swapActivePileUp: UserActionFn = (ctx) => {
   if (ctx.store.activePileIndex <= PILE_START) return;
   return ["swapPiles", ctx.store.activePileIndex, ctx.store.decrementActivePileIndex()];
 };
 
-export const swapPickedCardDown: UserActionFn = (ctx) => {
+export const swapActivePileDown: UserActionFn = (ctx) => {
   if (ctx.store.activePileIndex + 1 >= ctx.store.piles.length) return;
   return ["swapPiles", ctx.store.activePileIndex, ctx.store.incrementActivePileIndex()];
 };
@@ -87,6 +87,10 @@ export const nameActivePile: UserActionFn = (ctx) => {
   const name = prompt("Pile name", ctx.store.activePile.name);
   if (name == null) return;
   return ["namePile", ctx.store.activePileIndex, name];
+};
+
+export const reverseCardsInActivePile: UserActionFn = (ctx) => {
+  return ["reverseCardsInPile", ctx.store.activePileIndex];
 };
 
 async function ensureSavedRevisionForPile(pile: Pile) {
