@@ -1,3 +1,5 @@
+export type { CardLocation, PileRevision } from "@yakatak/operation";
+
 export interface Card extends CardData {
   // Unlike id, key will be unique if there are multiple instances of this Card.
   // It is regenerated whenever a Card is instantiated.
@@ -11,19 +13,8 @@ export function makeCard(data: CardData): Card {
   return { ...data, key: nextCardKey++ };
 }
 
-export interface Pile {
-  name: string;
+export interface Pile extends PileData {
   cards: Card[];
-  pickedCardIndex: number;
-  deckId?: number;
-  revisionId?: number;
-}
-
-export type CardLocation = readonly [pileIndex: number, cardIndex: number];
-
-export interface PileRevision {
-  pileIndex: number;
-  revisionId: number;
 }
 
 export const PILE_DISCARD = 0;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import * as actions from "@/lib/actions";
+import * as actions from "~/lib/actions";
 import { useScroll, whenever } from "@vueuse/core";
+import { invokeCommand } from "@yakatak/operation";
 
 const store = useCardsStore();
 
@@ -78,6 +79,7 @@ async function viewTransition<T>(fn: () => T): Promise<T> {
 const ctx = computed<ActionContext>(() => ({
   store,
   revisionCache: new Map(),
+  makeCard,
   setStatus,
   ask: chooser.value!.ask,
   opLogReverse,

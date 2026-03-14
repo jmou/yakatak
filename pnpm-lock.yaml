@@ -29,6 +29,9 @@ importers:
       '@yakatak/db':
         specifier: workspace:*
         version: link:../db
+      '@yakatak/operation':
+        specifier: workspace:*
+        version: link:../operation
       eslint:
         specifier: ^9.35.0
         version: 9.39.2(jiti@2.6.1)
@@ -73,6 +76,9 @@ importers:
 
   db:
     dependencies:
+      '@yakatak/operation':
+        specifier: workspace:*
+        version: link:../operation
       better-sqlite3:
         specifier: ^12.5.0
         version: 12.6.0
@@ -83,6 +89,8 @@ importers:
       '@types/node':
         specifier: '*'
         version: 25.0.8
+
+  operation: {}
 
 packages:
 

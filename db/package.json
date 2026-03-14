@@ -6,6 +6,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
+    "@yakatak/operation": "workspace:*",
     "better-sqlite3": "^12.5.0"
   },
   "devDependencies": {

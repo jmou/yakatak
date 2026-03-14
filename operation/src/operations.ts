@@ -1,3 +1,6 @@
+import type { CardData, CardLocation, PileData, PileRevision } from "./types";
+import { assert, checked } from "./utils";
+
 // Operations are mutations to workspace state; they should not interact
 // directly with the user nor have other side effects. They return a
 // reciprocable undo Command that restores any nontrivial state.
@@ -12,11 +15,22 @@ export type Command = {
   [K in keyof typeof opsByName]: [K, ...ParametersExceptFirst<(typeof opsByName)[K]>];
 }[keyof typeof opsByName];
 
-type CardsStore = ReturnType<typeof useCardsStore>;
+// TODO refine and simplify
+interface StoreInterface {
+  piles: PileData[];
+  activePileIndex: number;
+  dirtyPiles: PileRevision[];
+
+  readonly activePile: PileData;
+
+  insertPile(pileIndex: number): void;
+  markPileDirty(pileIndex: number): void;
+}
 
 export interface OperationContext {
-  store: CardsStore;
+  store: StoreInterface;
   revisionCache: Map<number, CardData[]>;
+  makeCard: (card: CardData) => CardData;
 }
 
 // TODO simplify options
@@ -88,8 +102,6 @@ function namePile(ctx: OperationContext, pileIndex: number, name: string): Comma
 }
 
 function movePile(ctx: OperationContext, fromIndex: number, toIndex: number): Command {
-  assert(fromIndex >= PILE_START);
-  assert(toIndex >= PILE_START);
   const pile = checked(ctx.store.piles.splice(fromIndex, 1)[0]);
   ctx.store.piles.splice(toIndex, 0, pile);
   return ["movePile", toIndex, fromIndex];
@@ -112,7 +124,7 @@ function loadDeck(
   ctx.store.markPileDirty(pileIndex);
   pile.deckId = deckId;
   pile.revisionId = revisionId;
-  pile.cards = checked(ctx.revisionCache.get(revisionId)).map(makeCard);
+  pile.cards = checked(ctx.revisionCache.get(revisionId)).map((card) => ctx.makeCard(card));
 
   return reverse;
 }

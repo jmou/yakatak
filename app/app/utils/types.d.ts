@@ -1,7 +1,12 @@
+import type { OperationContext } from "@yakatak/operation";
 import type { OpLogEntry } from "~/lib/session";
+
+type MaybePromise<T> = T | Promise<T>;
 
 declare global {
   interface ActionContext extends OperationContext {
+    store: ReturnType<typeof useCardsStore>;
+
     setStatus: (msg: string, options?: { transient?: boolean }) => void;
 
     // Ask for a choice, as through ChooserDialog.
@@ -16,5 +21,3 @@ declare global {
 
   type UserActionFn = (ctx: ActionContext) => MaybePromise<Command | void>;
 }
-
-export {};

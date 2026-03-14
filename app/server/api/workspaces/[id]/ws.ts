@@ -13,7 +13,7 @@ export default defineWebSocketHandler({
       return;
     }
 
-    let session: { id: number; operations: unknown[] };
+    let session: { id: number; operations: Command[] };
     try {
       session = db.createSession(workspaceId);
     } catch (e) {
@@ -32,7 +32,7 @@ export default defineWebSocketHandler({
     const db = await getDb(config.dbPath);
     const sessionId = peer.context.sessionId as number;
 
-    let data: { type: "operation"; command: unknown } | { type: "rewind"; rewind: number };
+    let data: { type: "operation"; command: Command } | { type: "rewind"; rewind: number };
     try {
       data = JSON.parse(message.text()) as typeof data;
     } catch {

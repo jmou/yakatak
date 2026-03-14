@@ -1,3 +1,4 @@
+import type { Command } from "@yakatak/operation";
 import Database from "better-sqlite3";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -36,9 +37,6 @@ interface Card {
 interface File {
   path: string;
 }
-
-// We can't use the actual Command type because it is defined in the app.
-type UnknownCommand = unknown;
 
 export async function ensureDatabaseSchema(db: Database.Database): Promise<void> {
   // Heuristic if database is initialized by looking for card table.
@@ -434,7 +432,7 @@ export class YakatakDb {
   }
 
   // TODO handle missing workspace
-  createSession(workspaceId: number): { id: number; operations: UnknownCommand[] } {
+  createSession(workspaceId: number): { id: number; operations: Command[] } {
     // TODO it is incredibly naive to use the newest session; we should have
     // more sophisticated reconciliation, or at least present divergent
     // sessions to the user.
@@ -502,7 +500,7 @@ export class YakatakDb {
   }
 
   // TODO protect from writing a command to an inconsistent session
-  appendSessionOperation(sessionId: number, command: UnknownCommand): { id: number } | undefined {
+  appendSessionOperation(sessionId: number, command: Command): { id: number } | undefined {
     const getSessionStmt = this.db.prepare<
       [number],
       { operation_id: number | null; rewind: number }

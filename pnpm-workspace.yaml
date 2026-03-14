@@ -2,6 +2,7 @@ packages:
   - app
   - collector
   - db
+  - operation
 
 ignoredBuiltDependencies:
   - '@parcel/watcher'
