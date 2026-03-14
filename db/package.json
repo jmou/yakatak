@@ -10,7 +10,6 @@
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0",
-    "@types/node": "*",
-    "prettier": "^3.6.2"
+    "@types/node": "*"
   }
 }

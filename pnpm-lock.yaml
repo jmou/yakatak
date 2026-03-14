@@ -6,7 +6,14 @@ settings:
 
 importers:
 
-  .: {}
+  .:
+    devDependencies:
+      prettier:
+        specifier: ^3.6.2
+        version: 3.8.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
   app:
     dependencies:
@@ -41,9 +48,6 @@ importers:
       '@types/node':
         specifier: '*'
         version: 25.0.8
-      prettier:
-        specifier: ^3.6.2
-        version: 3.8.0
       typescript-eslint:
         specifier: ^8.47.0
         version: 8.53.0(eslint@9.39.2(jiti@2.6.1))(typescript@5.9.3)
@@ -66,9 +70,6 @@ importers:
       '@types/node':
         specifier: '*'
         version: 25.0.8
-      prettier:
-        specifier: ^3.6.2
-        version: 3.8.0
 
   db:
     dependencies:
@@ -82,9 +83,6 @@ importers:
       '@types/node':
         specifier: '*'
         version: 25.0.8
-      prettier:
-        specifier: ^3.6.2
-        version: 3.8.0
 
 packages:
 
