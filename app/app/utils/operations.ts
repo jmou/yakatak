@@ -87,14 +87,12 @@ function namePile(ctx: OperationContext, pileIndex: number, name: string): Comma
   return ["namePile", pileIndex, oldName];
 }
 
-function swapPiles(ctx: OperationContext, aPileIndex: number, bPileIndex: number): Command {
-  assert(aPileIndex >= PILE_START);
-  assert(bPileIndex >= PILE_START);
-  const [aPile, bPile] = [ctx.store.piles[aPileIndex], ctx.store.piles[bPileIndex]];
-  assert(aPile);
-  assert(bPile);
-  [ctx.store.piles[aPileIndex], ctx.store.piles[bPileIndex]] = [bPile, aPile];
-  return ["swapPiles", aPileIndex, bPileIndex];
+function movePile(ctx: OperationContext, fromIndex: number, toIndex: number): Command {
+  assert(fromIndex >= PILE_START);
+  assert(toIndex >= PILE_START);
+  const pile = checked(ctx.store.piles.splice(fromIndex, 1)[0]);
+  ctx.store.piles.splice(toIndex, 0, pile);
+  return ["movePile", toIndex, fromIndex];
 }
 
 // Requires that the revision has been loaded into ctx.revisionCache.
@@ -134,7 +132,7 @@ const opsByName = {
   createPile,
   removeEmptyPile,
   namePile,
-  swapPiles,
+  movePile,
 
   moveCard,
   reverseCardsInPile,

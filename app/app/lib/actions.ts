@@ -62,12 +62,12 @@ export const swapPickedCardRight: UserActionFn = (ctx) => {
 
 export const swapActivePileUp: UserActionFn = (ctx) => {
   if (ctx.store.activePileIndex <= PILE_START) return;
-  return ["swapPiles", ctx.store.activePileIndex, ctx.store.decrementActivePileIndex()];
+  return ["movePile", ctx.store.activePileIndex, ctx.store.decrementActivePileIndex()];
 };
 
 export const swapActivePileDown: UserActionFn = (ctx) => {
   if (ctx.store.activePileIndex + 1 >= ctx.store.piles.length) return;
-  return ["swapPiles", ctx.store.activePileIndex, ctx.store.incrementActivePileIndex()];
+  return ["movePile", ctx.store.activePileIndex, ctx.store.incrementActivePileIndex()];
 };
 
 export const openPickedCardPage: UserActionFn = (ctx) => {
