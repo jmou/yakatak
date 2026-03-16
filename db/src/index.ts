@@ -431,6 +431,15 @@ export class YakatakDb {
     return stmt.get(cardId, tileIndex)?.path;
   }
 
+  createWorkspace(): { id: number } {
+    const stmt = this.db.prepare<[], { id: number }>(`
+      INSERT INTO workspace DEFAULT VALUES
+      RETURNING id
+    `);
+
+    return stmt.get()!;
+  }
+
   // TODO handle missing workspace
   createSession(workspaceId: number): { id: number; operations: Command[] } {
     // TODO it is incredibly naive to use the newest session; we should have
