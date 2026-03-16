@@ -1,7 +1,7 @@
 class AssertionError extends Error {}
 
 export function assert(expr: unknown): asserts expr {
-  if (expr === false || expr === null || expr === undefined) {
+  if (expr === false || expr == null) {
     throw new AssertionError();
   }
 }

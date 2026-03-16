@@ -13,9 +13,7 @@ const { initialOperations, pending, error, pushOperation, opLogReverse, opLogFor
 // TODO poor error handling / loading state
 whenever(initialOperations, async (commands) => {
   // Preload referenced cards into the cache
-  let cardIds = commands
-    .filter((cmd) => cmd[0] === "setCardsInPile")
-    .flatMap(([, , cardIds]) => cardIds);
+  let cardIds = commands.flatMap((cmd) => (cmd[0] === "spliceCards" ? cmd[4] : []));
   cardIds = [...new Set(cardIds)];
   const { cards } = await $fetch(`/api/getCards`, { method: "POST", body: { cardIds } });
   for (const card of cards) {
@@ -131,7 +129,6 @@ const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
   O: (ctx) => ["createPile", ctx.store.activePileIndex],
   n: actions.nameActivePile,
   g: actions.goToChosenPile,
-  R: actions.reverseCardsInActivePile,
   e: actions.loadPileFromChosenDeck,
 
   u: actions.applyOpLogReverse,

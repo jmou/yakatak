@@ -91,10 +91,6 @@ export const nameActivePile: UserActionFn = (ctx) => {
   return ["namePile", ctx.store.activePileIndex, name];
 };
 
-export const reverseCardsInActivePile: UserActionFn = (ctx) => {
-  return ["reverseCardsInPile", ctx.store.activePileIndex];
-};
-
 export const loadPileFromChosenDeck: UserActionFn = async (ctx) => {
   const { decks } = await $fetch("/api/decks");
   const deckId = await ctx.ask(
@@ -113,7 +109,7 @@ export const loadPileFromChosenDeck: UserActionFn = async (ctx) => {
   ctx.setStatus("Loaded", { transient: true });
 
   const cardIds = revision.cards.map((card) => card.id);
-  return ["setCardsInPile", ctx.store.activePileIndex, cardIds];
+  return ["spliceCards", ctx.store.activePileIndex, 0, ctx.store.activePile.cards.length, cardIds];
 };
 
 function restoreLocation(ctx: ActionContext, location: CardLocation) {

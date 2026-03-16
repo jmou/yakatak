@@ -65,13 +65,6 @@ function moveCard(
   return ["moveCard", target, source, { followTarget, restorePicked: originalTargetPicked }];
 }
 
-function reverseCardsInPile(ctx: OperationContext, pileIndex: number): Command {
-  const pile = checked(ctx.store.piles[pileIndex]);
-  pile.cards.reverse();
-  pile.pickedCardIndex = pile.cards.length - 1 - pile.pickedCardIndex;
-  return ["reverseCardsInPile", pileIndex];
-}
-
 function createPile(ctx: OperationContext, pileIndex: number): Command {
   ctx.store.insertPile(pileIndex);
   ctx.store.activePileIndex = pileIndex;
@@ -100,13 +93,19 @@ function movePile(ctx: OperationContext, fromIndex: number, toIndex: number): Co
   return ["movePile", toIndex, fromIndex];
 }
 
-function setCardsInPile(ctx: OperationContext, pileIndex: number, cardIds: number[]): Command {
+function spliceCards(
+  ctx: OperationContext,
+  pileIndex: number,
+  cardIndex: number,
+  deleteCount: number,
+  cardIds: number[],
+): Command {
   const pile = checked(ctx.store.piles[pileIndex]);
-  const oldCardIds = pile.cards.map((card) => card.id);
-
-  pile.cards = cardIds.map((id) => ctx.makeCard(id));
-
-  return ["setCardsInPile", pileIndex, oldCardIds];
+  const cards = cardIds.map((id) => ctx.makeCard(id));
+  const oldCards = pile.cards.splice(cardIndex, deleteCount, ...cards);
+  pile.pickedCardIndex = Math.max(cardIndex, pile.cards.length - 1);
+  const oldCardIds = oldCards.map(({ id }) => id);
+  return ["spliceCards", pileIndex, cardIndex, cardIds.length, oldCardIds];
 }
 
 const opsByName = {
@@ -115,8 +114,7 @@ const opsByName = {
   namePile,
   movePile,
 
-  setCardsInPile,
-  reverseCardsInPile,
+  spliceCards,
 
   moveCard,
 };
