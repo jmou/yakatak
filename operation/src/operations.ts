@@ -15,6 +15,8 @@ export type Command = {
   [K in keyof typeof opsByName]: [K, ...ParametersExceptFirst<(typeof opsByName)[K]>];
 }[keyof typeof opsByName];
 
+export type CommandOf<K extends Command[0]> = Extract<Command, [K, ...any[]]>;
+
 // TODO refine and simplify
 interface StoreInterface {
   piles: PileData[];
@@ -30,7 +32,7 @@ export interface OperationContext {
   makeCard: (id: number) => { id: number };
 }
 
-// TODO simplify options
+// TODO options for presentation seem inappropriate at this layer
 function moveCard(
   ctx: OperationContext,
   source: CardLocation,
@@ -42,7 +44,8 @@ function moveCard(
   const sourcePile = checked(ctx.store.piles[source[0]]);
   const targetPile = checked(ctx.store.piles[target[0]]);
   const [sourceCardIndex, targetCardIndex] = [source[1], target[1]];
-  assert(sourcePile != targetPile || sourceCardIndex != targetCardIndex);
+  // TODO reenable assertion after removing xform noops
+  // assert(sourcePile != targetPile || sourceCardIndex != targetCardIndex);
 
   checked(sourcePile.cards[sourceCardIndex]);
 
