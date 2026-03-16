@@ -456,130 +456,85 @@ export class YakatakDb {
   }
 
   createWorkspace(): { id: number } {
-    const stmt = this.db.prepare<[], { id: number }>(`
+    const createWorkspaceStmt = this.db.prepare<[], { id: number }>(`
       INSERT INTO workspace DEFAULT VALUES
       RETURNING id
     `);
 
-    return stmt.get()!;
-  }
-
-  // TODO handle missing workspace
-  createSession(workspaceId: number): { id: number; operations: Command[] } {
-    // TODO it is incredibly naive to use the newest session; we should have
-    // more sophisticated reconciliation, or at least present divergent
-    // sessions to the user.
-    const getLatestSession = this.db.prepare<
-      [number],
-      { operation_id: number | null; rewind: number }
-    >(`
-      SELECT operation_id, rewind FROM session
-      WHERE workspace_id = ?
-      ORDER BY created_at DESC
-      LIMIT 1
-    `);
-
-    const getParentStmt = this.db.prepare<[number], { parent_id: number | null }>(`
-      SELECT parent_id FROM operation WHERE id = ?
-    `);
-
-    const insertStmt = this.db.prepare<[number, number | null], { id: number }>(`
-      INSERT INTO session (workspace_id, operation_id)
-      VALUES (?, ?)
-      RETURNING id
-    `);
-
-    const getOperationsStmt = this.db.prepare<[number], { command: string }>(`
-      WITH RECURSIVE ancestors AS (
-        SELECT id, parent_id, command
-        FROM operation
-        WHERE id = ?
-        UNION ALL
-        SELECT o.id, o.parent_id, o.command
-        FROM operation o
-        JOIN ancestors a ON o.id = a.parent_id
-      )
-      SELECT json(command) AS command
-      FROM ancestors
-      ORDER BY id
+    const insertOperationStmt = this.db.prepare<[number, string], void>(`
+      INSERT INTO operation (workspace_id, command)
+      VALUES (?, jsonb(?))
     `);
 
     const transaction = this.db.transaction(() => {
-      const latestSession = getLatestSession.get(workspaceId);
-      const rewind = latestSession?.rewind ?? 0;
-      let operationId = latestSession?.operation_id ?? null;
-      for (let i = 0; i < rewind && operationId != null; i++) {
-        operationId = getParentStmt.get(operationId)?.parent_id ?? null;
-      }
-
-      const operations =
-        operationId != null
-          ? getOperationsStmt.all(operationId).map((row) => JSON.parse(row.command))
-          : [];
-
-      const { id } = insertStmt.get(workspaceId, operationId)!;
-
-      return { id, operations };
+      const workspace = createWorkspaceStmt.get()!;
+      // Create the initial operation. Requiring workspaces to be non-empty
+      // simplifies edge cases.
+      // TODO ensure the initial operation cannot be undone
+      const createPileCommand: Command = ["spliceCards", 0, 0, 0, []];
+      insertOperationStmt.run(workspace.id, JSON.stringify(createPileCommand));
+      return workspace;
     });
 
     return transaction();
   }
 
-  setSessionRewind(sessionId: number, rewind: number): void {
-    const stmt = this.db.prepare<[number, number], void>(`
-      UPDATE session SET rewind = ? WHERE id = ?
+  getWorkspaceOperations(
+    workspaceId: number,
+    client: string,
+    fromSeq: number,
+  ): { seq: number; commands: Command[]; clientIsPresent: boolean } {
+    const stmt = this.db.prepare<
+      [string, number, number],
+      { id: number; command: string; includes_client: number }
+    >(`
+      SELECT id, json(command) AS command,
+        MAX(client = ?) OVER () AS includes_client
+      FROM operation
+      WHERE workspace_id = ? AND id >= ?
+      ORDER BY id
     `);
-    stmt.run(rewind, sessionId);
+
+    const commands: Command[] = [];
+    let seq;
+    let clientIsPresent = false;
+    for (const row of stmt.all(client, workspaceId, fromSeq)) {
+      commands.push(JSON.parse(row.command));
+      seq = row.id;
+      clientIsPresent = row.includes_client === 1;
+    }
+
+    // TODO seq is dubious
+    if (seq == null) return { seq: fromSeq - 1, commands: [], clientIsPresent: false };
+    return { seq, commands, clientIsPresent };
   }
 
-  // TODO protect from writing a command to an inconsistent session
-  appendSessionOperation(sessionId: number, command: Command): { id: number } | undefined {
-    const getSessionStmt = this.db.prepare<
-      [number],
-      { operation_id: number | null; rewind: number }
-    >(`
-      SELECT operation_id, rewind FROM session WHERE id = ?
+  appendWorkspaceOperations(
+    workspaceId: number,
+    client: string,
+    expectedSeq: number,
+    commands: Command[],
+  ): number | null {
+    const seqStmt = this.db.prepare<[number], { seq: number | null }>(`
+      SELECT MAX(id) AS seq FROM operation WHERE workspace_id = ?
     `);
 
-    const getParentAtRewindStmt = this.db.prepare<[number, number], { id: number }>(`
-      WITH RECURSIVE ancestors AS (
-        SELECT id, parent_id, 0 AS depth
-        FROM operation
-        WHERE id = ?
-        UNION ALL
-        SELECT o.id, o.parent_id, a.depth + 1
-        FROM operation o
-        JOIN ancestors a ON o.id = a.parent_id
-        WHERE a.depth < ?
-      )
-      SELECT id FROM ancestors
-      ORDER BY depth DESC
-      LIMIT 1
-    `);
-
-    const createOperationStmt = this.db.prepare<[number | null, string], { id: number }>(`
-      INSERT INTO operation (parent_id, command)
-      VALUES (?, jsonb(?))
+    const insertStmt = this.db.prepare<[number, string, string], { id: number }>(`
+      INSERT INTO operation (workspace_id, command, client)
+      VALUES (?, jsonb(?), ?)
       RETURNING id
     `);
 
-    const updateSessionStmt = this.db.prepare<[number, number], void>(`
-      UPDATE session SET operation_id = ?, rewind = 0 WHERE id = ?
-    `);
-
     const transaction = this.db.transaction(() => {
-      const session = getSessionStmt.get(sessionId);
-      if (!session) return undefined;
+      // Fail and allow the caller to retry if expectedSeq is out of date.
+      let seq = seqStmt.get(workspaceId)?.seq ?? null;
+      if (seq !== expectedSeq) return null;
 
-      let parentId: number | null = session.operation_id;
-      if (session.rewind > 0 && parentId != null) {
-        parentId = getParentAtRewindStmt.get(parentId, session.rewind)?.id ?? null;
+      for (const command of commands) {
+        const row = insertStmt.get(workspaceId, JSON.stringify(command), client)!;
+        seq = row.id;
       }
-
-      const operation = createOperationStmt.get(parentId, JSON.stringify(command))!;
-      updateSessionStmt.run(operation.id, sessionId);
-
-      return { id: operation.id };
+      return seq;
     });
 
     return transaction();

@@ -116,18 +116,18 @@ function restoreLocation(ctx: ActionContext, location: CardLocation) {
   [ctx.store.activePileIndex, ctx.store.activePile.pickedCardIndex] = location;
 }
 
-export const applyOpLogReverse: UserActionFn = async (ctx) => {
+export const applyOpLogReverse: UserActionFn = (ctx) => {
   const entry = ctx.opLogReverse();
   if (!entry) return;
-
   invokeCommand(ctx, entry.reverse);
   restoreLocation(ctx, entry.location);
+  ctx.sendOperation(entry.reverse);
 };
 
-export const applyOpLogForward: UserActionFn = async (ctx) => {
+export const applyOpLogForward: UserActionFn = (ctx) => {
   const entry = ctx.opLogForward();
   if (!entry) return;
-
   restoreLocation(ctx, entry.location);
   invokeCommand(ctx, entry.forward);
+  ctx.sendOperation(entry.forward);
 };

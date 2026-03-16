@@ -1,85 +1,147 @@
 import type { Command } from "./operations";
-import type { CardLocation } from "./types";
-import { checked } from "./utils";
+import { xformMany } from "./transformation";
+import { assert } from "./utils";
 
-// The operation (or undo) log stores pairs of Commands that built up the
-// current state or can be reversed in sequence to revert to a previous state.
-export interface OpLogEntry {
-  forward: Command;
-  reverse: Command;
-  location: CardLocation;
-}
+type OperationMessage = {
+  type: "operation";
+  commands: Command[];
+  seq: number;
+};
 
-type SessionRequest = { type: "operation"; command: Command } | { type: "rewind"; rewind: number };
+type AckMessage = {
+  type: "ack";
+  seq: number;
+};
 
-// TODO expose whether there are outstanding requests
-// TODO expose errors after init
-// TODO handle reconnection
+type ErrorMessage = {
+  type: "error";
+  message: string;
+};
+
+type ServerMessage = OperationMessage | AckMessage | ErrorMessage;
 
 // Clients connect to workspaces by WebSocket, as implemented by @yakatak/app
 // for /api/workspaces/[id]/ws.
-export class WorkspaceSession {
-  private opLog: OpLogEntry[] = [];
-  private opLogIndex = 0;
-  private ws: WebSocket | undefined;
+// TODO expose whether there are outstanding requests
+export class WebSocketOTClient {
+  // Ready for pollServerOperations() to be called.
+  onPollReady?: () => void;
 
-  async init(url: string): Promise<Command[]> {
-    return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url);
+  private ws: WebSocket | null = null;
+  private error: string | null = null;
+  private url: string;
+  private clientId: string;
+  private reconnectAttempt = 0;
 
-      ws.onmessage = (event) => {
-        const data = JSON.parse(event.data);
-        if (data.type === "init") {
-          this.ws = ws;
-          resolve(data.operations);
-        } else if (data.type === "error") {
-          reject(new Error(data.message));
-        }
-      };
+  // Unpolled server operations.
+  private server: Command[] = [];
 
-      ws.onerror = () => reject(new Error("WebSocket error"));
-      ws.onclose = () => {
-        if (!this.ws) reject(new Error("WebSocket closed before init"));
-      };
-    });
-  }
+  // The last known committed sequence number.
+  private seq: number;
+  // Local operations that have not yet been acked.
+  private local: Command[];
+  // Number of local operations that have already been sent; we use the
+  // approach of Google Wave and only have one outstanding request at a time.
+  private numSent;
 
-  private send(request: SessionRequest) {
-    checked(this.ws).send(JSON.stringify(request));
-  }
-
-  pushOperation(
-    forward: Command,
-    reverse: Command,
-    location: CardLocation,
-    { persist } = { persist: true },
+  constructor(
+    url: string,
+    clientId: string,
+    { seq, local, numSent } = { seq: -1, local: [] as Command[], numSent: 0 },
   ) {
-    this.opLog.splice(this.opLogIndex);
-
-    const entry: OpLogEntry = { forward, reverse, location };
-    this.opLog[this.opLogIndex++] = entry;
-
-    if (persist) this.send({ type: "operation", command: forward });
+    this.url = url;
+    this.clientId = clientId;
+    this.seq = seq;
+    this.local = local;
+    this.numSent = numSent;
   }
 
-  private setRewind() {
-    const rewind = this.opLog.length - this.opLogIndex;
-    this.send({ type: "rewind", rewind });
+  connect() {
+    assert(!this.ws);
+    const url = `${this.url}?client=${this.clientId}&fromSeq=${this.seq + 1}`;
+    const ws = new WebSocket(url);
+    ws.onopen = () => {
+      this.ws = ws;
+      this.reconnectAttempt = 0;
+      this.maybeSend();
+    };
+    ws.onmessage = (e) => this.onMessage(e);
+    // WebSocket errors are generally unhelpful, in part due to security
+    // restrictions. Mostly ignore and rely on the close code.
+    ws.onerror = (e) => console.warn("WebSocket error");
+    ws.onclose = (e) => this.scheduleReconnect(e);
   }
 
-  opLogReverse() {
-    const entry = this.opLog[this.opLogIndex - 1];
-    if (!entry) return null;
-    this.opLogIndex--;
-    this.setRewind();
-    return entry;
+  private exponentialBackoff() {
+    const base = Math.min(500 * 2 ** this.reconnectAttempt++, 30_000);
+    const jitter = Math.random() + 0.5;
+    return Math.round(base * jitter);
   }
 
-  opLogForward() {
-    const entry = this.opLog[this.opLogIndex];
-    if (!entry) return null;
-    this.opLogIndex++;
-    this.setRewind();
-    return entry;
+  private scheduleReconnect(e: CloseEvent) {
+    this.ws = null;
+    // Normal and abnormal closure codes.
+    if (e.code === 1000 || e.code === 1006) {
+      if (this.error == null) {
+        const delay = this.exponentialBackoff();
+        console.log(`Reconnecting WebSocket in ${delay}ms`);
+        setTimeout(() => this.connect(), delay);
+      }
+    } else {
+      this.setError(`WebSocket close code: ${e.code}`);
+    }
+  }
+
+  pollServerOperations(): Command[] {
+    if (this.error !== null) throw new Error(this.error);
+    return this.server.splice(0, this.server.length);
+  }
+
+  sendLocalOperations(...commands: Command[]) {
+    if (commands.length === 0) return;
+    [commands, this.server] = xformMany(commands, this.server);
+    this.local.push(...commands);
+    this.maybeSend();
+  }
+
+  private onMessage(event: MessageEvent) {
+    const data = JSON.parse(event.data) as ServerMessage;
+    if (data.type === "operation") {
+      let server = data.commands;
+      [this.local, server] = xformMany(this.local, server);
+      this.seq = data.seq;
+      this.server.push(...server);
+      this.maybeSend();
+      if (server.length > 0) this.onPollReady?.();
+    } else if (data.type === "ack") {
+      this.local.splice(0, this.numSent);
+      this.numSent = 0;
+      this.seq = data.seq;
+      this.maybeSend();
+    } else if (data.type === "error") {
+      this.setError(data.message);
+    } else {
+      const _unreachable: never = data;
+    }
+  }
+
+  private maybeSend() {
+    if (!this.ws || this.seq < 0 || this.numSent > 0 || this.local.length === 0) return;
+
+    this.numSent = this.local.length;
+    this.ws.send(
+      JSON.stringify({
+        type: "operation",
+        commands: this.local,
+        fromSeq: this.seq,
+      }),
+    );
+  }
+
+  private setError(msg: string) {
+    if (this.error == null) {
+      this.error = msg;
+      this.onPollReady?.();
+    }
   }
 }

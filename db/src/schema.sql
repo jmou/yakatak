@@ -115,22 +115,14 @@ CREATE TABLE workspace (
 );
 
 CREATE TABLE operation (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  parent_id INTEGER,
-  -- e.g., jsonb('["moveCard", [0, 1], [1, 0]]')
-  command BLOB NOT NULL,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  FOREIGN KEY(parent_id) REFERENCES operation(id) ON DELETE RESTRICT
-);
-
-CREATE TABLE session (
+  -- id is used as a (noncontiguous) sequence number.
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   workspace_id INTEGER NOT NULL,
-  operation_id INTEGER,
-  rewind INTEGER NOT NULL DEFAULT (0),
+  -- e.g., jsonb('["moveCard", [0, 1], [1, 0]]')
+  command BLOB NOT NULL,
+  client TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  FOREIGN KEY(workspace_id) REFERENCES workspace(id) ON DELETE CASCADE,
-  FOREIGN KEY(operation_id) REFERENCES operation(id) ON DELETE RESTRICT
+  FOREIGN KEY(workspace_id) REFERENCES workspace(id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_session_workspace_id ON session(workspace_id);
+CREATE INDEX idx_operation_workspace_id ON operation(workspace_id);

@@ -7,26 +7,6 @@ const store = useCardsStore();
 
 const route = useRoute();
 const workspaceId = parseInt(route.params.id as string);
-const { initialOperations, pending, error, pushOperation, opLogReverse, opLogForward } =
-  useWorkspaceSession(workspaceId);
-
-// TODO poor error handling / loading state
-whenever(initialOperations, async (commands) => {
-  // Preload referenced cards into the cache
-  let cardIds = commands.flatMap((cmd) => (cmd[0] === "spliceCards" ? cmd[4] : []));
-  cardIds = [...new Set(cardIds)];
-  const { cards } = await $fetch(`/api/getCards`, { method: "POST", body: { cardIds } });
-  for (const card of cards) {
-    cardCache.set(card.id, card);
-  }
-
-  // Replay operations
-  for (const forward of commands) {
-    const location = store.currentLocation;
-    const reverse = invokeCommand(ctx.value, forward);
-    pushOperation(forward, reverse, location, { persist: false });
-  }
-});
 
 const chooser = useTemplateRef("chooser");
 const detailsElem = ref<HTMLElement>();
@@ -94,7 +74,27 @@ const ctx = computed<ActionContext>(() => ({
   ask: chooser.value!.ask,
   opLogReverse,
   opLogForward,
+  sendOperation,
 }));
+
+const {
+  initialOperations,
+  pending,
+  error,
+  pushOperation,
+  opLogReverse,
+  opLogForward,
+  sendOperation,
+} = useWorkspaceSession(workspaceId, cardCache, (cmd) => invokeCommand(ctx.value, cmd));
+
+whenever(initialOperations, (commands) => {
+  // Replay operations
+  for (const forward of commands) {
+    const location = store.currentLocation;
+    const reverse = invokeCommand(ctx.value, forward);
+    pushOperation(forward, reverse, location, { persist: false });
+  }
+});
 
 const rootKeyBindings: Readonly<Record<string, UserActionFn>> = {
   h: actions.pickCardLeft,

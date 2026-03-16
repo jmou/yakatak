@@ -1,5 +1,4 @@
-import type { OperationContext } from "@yakatak/operation";
-import type { OpLogEntry } from "~/lib/session";
+import type { OperationContext, OpLogEntry } from "@yakatak/operation";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -19,6 +18,7 @@ declare global {
 
     opLogReverse: () => OpLogEntry | null;
     opLogForward: () => OpLogEntry | null;
+    sendOperation: (command: Command) => void;
   }
 
   type UserActionFn = (ctx: ActionContext) => MaybePromise<Command | void>;
