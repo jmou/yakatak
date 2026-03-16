@@ -1,13 +1,16 @@
-import { WorkspaceSession } from "~/lib/session";
+import { WorkspaceSession } from "@yakatak/operation";
 
 export function useWorkspaceSession(workspaceId: number) {
-  const session = new WorkspaceSession(workspaceId);
+  const session = new WorkspaceSession();
   const initialOperations = shallowRef<Command[]>();
   const pending = shallowRef(true);
   const error = shallowRef<Error>();
 
+  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const url = `${protocol}//${location.host}/api/workspaces/${workspaceId}/ws`;
+
   session
-    .init()
+    .init(url)
     .then((ops) => (initialOperations.value = ops))
     .catch((e) => (error.value = e))
     .finally(() => (pending.value = false));
