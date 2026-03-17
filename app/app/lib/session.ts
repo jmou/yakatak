@@ -4,7 +4,6 @@ export interface OpLogEntry {
   forward: Command;
   reverse: Command;
   location: CardLocation;
-  revisions?: PileRevision[];
 }
 
 type Request = { type: "operation"; command: Command } | { type: "rewind"; rewind: number };
@@ -54,13 +53,11 @@ export class WorkspaceSession {
     forward: Command,
     reverse: Command,
     location: CardLocation,
-    revisions: PileRevision[],
     { persist } = { persist: true },
   ) {
     this.opLog.splice(this.opLogIndex);
 
     const entry: OpLogEntry = { forward, reverse, location };
-    if (revisions.length > 0) entry.revisions = revisions;
     this.opLog[this.opLogIndex++] = entry;
 
     if (persist) this.send({ type: "operation", command: forward });

@@ -7,6 +7,8 @@ declare global {
   interface ActionContext extends OperationContext {
     store: ReturnType<typeof useCardsStore>;
 
+    cacheCard(card: CardData): void;
+
     setStatus: (msg: string, options?: { transient?: boolean }) => void;
 
     // Ask for a choice, as through ChooserDialog.

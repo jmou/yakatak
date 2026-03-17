@@ -20,9 +20,8 @@ export function useWorkspaceSession(workspaceId: number) {
       forward: Command,
       reverse: Command,
       location: CardLocation,
-      revisions: PileRevision[],
       options?: { persist: boolean },
-    ) => session.pushOperation(forward, reverse, location, revisions, options),
+    ) => session.pushOperation(forward, reverse, location, options),
     opLogReverse: () => session.opLogReverse(),
     opLogForward: () => session.opLogForward(),
   };

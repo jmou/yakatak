@@ -332,6 +332,30 @@ export class YakatakDb {
     return stmt.get()!;
   }
 
+  getCards(cardIds: number[]) {
+    const stmt = this.db.prepare<[number], Card>(`
+      SELECT
+        card.id,
+        card.url,
+        detail.title,
+        COUNT(tile.id) AS numTiles
+      FROM card
+      LEFT JOIN detail ON detail.id = (
+        SELECT id FROM detail
+        WHERE card_id = card.id
+        ORDER BY id DESC
+        LIMIT 1
+      )
+      LEFT JOIN tile ON tile.detail_id = detail.id
+      WHERE card.id = ?
+      GROUP BY card.id
+    `);
+
+    // TODO there is probably a more efficient way to run a single query
+    const cards = cardIds.map((id) => stmt.get(id)!);
+    return { cards };
+  }
+
   getRevision(deckId: number, revisionId?: number) {
     const revisionStmt = this.db.prepare<[number, number], { id: number; card_ids: string }>(`
       SELECT revision.id, json(card_set.card_ids) AS card_ids

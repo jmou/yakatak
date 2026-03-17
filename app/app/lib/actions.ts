@@ -95,59 +95,29 @@ export const reverseCardsInActivePile: UserActionFn = (ctx) => {
   return ["reverseCardsInPile", ctx.store.activePileIndex];
 };
 
-async function ensureSavedRevisionForPile(pile: Pile) {
-  if (pile.revisionId != null) return;
-  if (pile.cards.length === 0) return;
-
-  if (pile.deckId == null) {
-    const deck = await $fetch("/api/decks", { method: "POST" });
-    // By design, the reverse operation retains this new deck association.
-    pile.deckId = deck.id;
-  }
-
-  const pileId = checked(pile.deckId);
-  const card_ids = pile.cards.map((card) => card.id);
-  const revision = await $fetch(`/api/decks/${pileId}/revisions`, {
-    method: "POST",
-    body: { card_ids },
-  });
-  pile.revisionId = revision.id;
-}
-
 export const loadPileFromChosenDeck: UserActionFn = async (ctx) => {
   const { decks } = await $fetch("/api/decks");
-  const excludeDeckIds = new Set(ctx.store.piles.map((pile) => pile.deckId));
-  excludeDeckIds.delete(ctx.store.activePile.deckId);
-  const candidateDecks = decks.filter((deck) => !excludeDeckIds.has(deck.id));
-  const currentDeckIndex = candidateDecks.findIndex(
-    (deck) => deck.id === ctx.store.activePile.deckId,
-  );
   const deckId = await ctx.ask(
     "Select deck",
-    candidateDecks.map((s) => `Deck ${s.id}`),
-    currentDeckIndex < 0 ? 0 : currentDeckIndex,
-    candidateDecks.map((s) => s.id),
+    decks.map(({ id }) => `Deck ${id}`),
+    0,
+    decks.map(({ id }) => id),
   );
   if (deckId == null) return;
 
   ctx.setStatus("Loading...");
-  await ensureSavedRevisionForPile(ctx.store.activePile);
   const revision = await $fetch(`/api/decks/${deckId}/revisions/latest`);
-  ctx.revisionCache.set(revision.id, revision.cards);
+  for (const card of revision.cards) {
+    ctx.cacheCard(card);
+  }
   ctx.setStatus("Loaded", { transient: true });
 
-  return ["loadDeck", ctx.store.activePileIndex, deckId, revision.id];
+  const cardIds = revision.cards.map((card) => card.id);
+  return ["setCardsInPile", ctx.store.activePileIndex, cardIds];
 };
 
-function restoreLocationAndRevisions(
-  ctx: ActionContext,
-  location: CardLocation,
-  revisions?: PileRevision[],
-) {
+function restoreLocation(ctx: ActionContext, location: CardLocation) {
   [ctx.store.activePileIndex, ctx.store.activePile.pickedCardIndex] = location;
-  for (const { pileIndex, revisionId } of revisions ?? []) {
-    checked(ctx.store.piles[pileIndex]).revisionId = revisionId;
-  }
 }
 
 export const applyOpLogReverse: UserActionFn = async (ctx) => {
@@ -155,13 +125,13 @@ export const applyOpLogReverse: UserActionFn = async (ctx) => {
   if (!entry) return;
 
   invokeCommand(ctx, entry.reverse);
-  restoreLocationAndRevisions(ctx, entry.location, entry.revisions);
+  restoreLocation(ctx, entry.location);
 };
 
 export const applyOpLogForward: UserActionFn = async (ctx) => {
   const entry = ctx.opLogForward();
   if (!entry) return;
 
-  restoreLocationAndRevisions(ctx, entry.location, entry.revisions);
+  restoreLocation(ctx, entry.location);
   invokeCommand(ctx, entry.forward);
 };

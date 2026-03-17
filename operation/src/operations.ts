@@ -1,4 +1,4 @@
-import type { CardData, CardLocation, PileData, PileRevision } from "./types";
+import type { CardLocation, PileData } from "./types";
 import { assert, checked } from "./utils";
 
 // Operations are mutations to workspace state; they should not interact
@@ -19,18 +19,15 @@ export type Command = {
 interface StoreInterface {
   piles: PileData[];
   activePileIndex: number;
-  dirtyPiles: PileRevision[];
 
   readonly activePile: PileData;
 
   insertPile(pileIndex: number): void;
-  markPileDirty(pileIndex: number): void;
 }
 
 export interface OperationContext {
   store: StoreInterface;
-  revisionCache: Map<number, CardData[]>;
-  makeCard: (card: CardData) => CardData;
+  makeCard: (id: number) => { id: number };
 }
 
 // TODO simplify options
@@ -65,9 +62,6 @@ function moveCard(
   // the view transition. To avoid artifacts, we push it down here.
   if (followTarget) [ctx.store.activePileIndex, ctx.store.activePile.pickedCardIndex] = target;
 
-  ctx.store.markPileDirty(source[0]);
-  ctx.store.markPileDirty(target[0]);
-
   return ["moveCard", target, source, { followTarget, restorePicked: originalTargetPicked }];
 }
 
@@ -75,7 +69,6 @@ function reverseCardsInPile(ctx: OperationContext, pileIndex: number): Command {
   const pile = checked(ctx.store.piles[pileIndex]);
   pile.cards.reverse();
   pile.pickedCardIndex = pile.cards.length - 1 - pile.pickedCardIndex;
-  ctx.store.markPileDirty(pileIndex);
   return ["reverseCardsInPile", pileIndex];
 }
 
@@ -107,37 +100,13 @@ function movePile(ctx: OperationContext, fromIndex: number, toIndex: number): Co
   return ["movePile", toIndex, fromIndex];
 }
 
-// Requires that the revision has been loaded into ctx.revisionCache.
-function loadDeck(
-  ctx: OperationContext,
-  pileIndex: number,
-  deckId: number,
-  revisionId: number,
-): Command {
+function setCardsInPile(ctx: OperationContext, pileIndex: number, cardIds: number[]): Command {
   const pile = checked(ctx.store.piles[pileIndex]);
-  assert(pile.cards.length === 0 || pile.revisionId != null);
-  const reverse: Command =
-    pile.revisionId != null
-      ? ["loadDeck", pileIndex, checked(pile.deckId), pile.revisionId]
-      : ["unloadDeck", pileIndex];
+  const oldCardIds = pile.cards.map((card) => card.id);
 
-  ctx.store.markPileDirty(pileIndex);
-  pile.deckId = deckId;
-  pile.revisionId = revisionId;
-  pile.cards = checked(ctx.revisionCache.get(revisionId)).map((card) => ctx.makeCard(card));
+  pile.cards = cardIds.map((id) => ctx.makeCard(id));
 
-  return reverse;
-}
-
-function unloadDeck(ctx: OperationContext, pileIndex: number) {
-  const pile = checked(ctx.store.piles[pileIndex]);
-  assert(pile.deckId != null);
-  assert(pile.revisionId != null);
-  const reverse: Command = ["loadDeck", pileIndex, pile.deckId, pile.revisionId];
-  delete pile.deckId;
-  delete pile.revisionId;
-  pile.cards = [];
-  return reverse;
+  return ["setCardsInPile", pileIndex, oldCardIds];
 }
 
 const opsByName = {
@@ -146,17 +115,15 @@ const opsByName = {
   namePile,
   movePile,
 
-  moveCard,
+  setCardsInPile,
   reverseCardsInPile,
 
-  loadDeck,
-  unloadDeck,
+  moveCard,
 };
 
 // Perform the operation requested by the Command. Returns the reverse operation
-// Command and any pile revisions that should be restored on undo.
+// Command to undo.
 export function invokeCommand(ctx: OperationContext, cmd: Command) {
-  assert(ctx.store.dirtyPiles.length === 0);
   const [opName, ...opArgs] = cmd;
 
   // This partially elided type exists only to check that all operations return
@@ -170,7 +137,5 @@ export function invokeCommand(ctx: OperationContext, cmd: Command) {
   // operation in opsByName that does not return Command.
   const opFn: FunctionReturnsCommand = opsByName[opName];
 
-  const reverse = opFn(ctx, ...opArgs);
-  const revisions = ctx.store.dirtyPiles.splice(0);
-  return { reverse, revisions };
+  return opFn(ctx, ...opArgs);
 }

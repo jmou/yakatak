@@ -1,16 +1,14 @@
-export type { CardLocation, PileRevision } from "@yakatak/operation";
+export type { CardLocation } from "@yakatak/operation";
 
 export interface Card extends CardData {
+  readonly id: number;
+  readonly url: string | null;
+  readonly title: string | null;
+  readonly numTiles: number;
   // Unlike id, key will be unique if there are multiple instances of this Card.
   // It is regenerated whenever a Card is instantiated.
-  key: number;
+  readonly key: number;
   scrollY?: number;
-}
-
-let nextCardKey = 0;
-
-export function makeCard(data: CardData): Card {
-  return { ...data, key: nextCardKey++ };
 }
 
 export interface Pile extends PileData {
@@ -27,7 +25,6 @@ function newPile(): Pile {
 export const useCardsStore = defineStore("cards", () => {
   const piles = ref([newPile(), newPile()]);
   const activePileIndex = ref(PILE_START);
-  const dirtyPiles = shallowRef<PileRevision[]>([]);
 
   const activePile = computed(() => checked(piles.value[activePileIndex.value]));
   const pickedCard = computed(() => activePile.value.cards[activePile.value.pickedCardIndex]);
@@ -38,17 +35,6 @@ export const useCardsStore = defineStore("cards", () => {
 
   function insertPile(pileIndex: number) {
     piles.value.splice(pileIndex, 0, newPile());
-  }
-
-  /**
-   * When a pile is modified, remove its revision to indicate they are not in
-   * sync; track the original revision in dirtyPiles to store in the op log.
-   */
-  function markPileDirty(pileIndex: number) {
-    const pile = checked(piles.value[pileIndex]);
-    if (pile.revisionId == null) return;
-    dirtyPiles.value.push({ pileIndex, revisionId: pile.revisionId });
-    delete pile.revisionId;
   }
 
   function decrementActivePileIndex() {
@@ -65,7 +51,6 @@ export const useCardsStore = defineStore("cards", () => {
     // state
     piles,
     activePileIndex,
-    dirtyPiles,
 
     // getters
     activePile,
@@ -74,7 +59,6 @@ export const useCardsStore = defineStore("cards", () => {
 
     // actions
     insertPile,
-    markPileDirty,
     decrementActivePileIndex,
     incrementActivePileIndex,
   };

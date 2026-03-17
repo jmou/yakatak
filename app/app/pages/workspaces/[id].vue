@@ -12,19 +12,21 @@ const { initialOperations, pending, error, pushOperation, opLogReverse, opLogFor
 
 // TODO poor error handling / loading state
 whenever(initialOperations, async (commands) => {
-  // Preload all revisions into the cache
-  const fetchRevisions = commands
-    .filter((cmd) => cmd[0] === "loadDeck")
-    .map(([, , deckId, revisionId]) => $fetch(`/api/decks/${deckId}/revisions/${revisionId}`));
-  for (const revision of await Promise.all(fetchRevisions)) {
-    ctx.value.revisionCache.set(revision.id, revision.cards);
+  // Preload referenced cards into the cache
+  let cardIds = commands
+    .filter((cmd) => cmd[0] === "setCardsInPile")
+    .flatMap(([, , cardIds]) => cardIds);
+  cardIds = [...new Set(cardIds)];
+  const { cards } = await $fetch(`/api/getCards`, { method: "POST", body: { cardIds } });
+  for (const card of cards) {
+    cardCache.set(card.id, card);
   }
 
   // Replay operations
   for (const forward of commands) {
     const location = store.currentLocation;
-    const { reverse, revisions } = invokeCommand(ctx.value, forward);
-    pushOperation(forward, reverse, location, revisions, { persist: false });
+    const reverse = invokeCommand(ctx.value, forward);
+    pushOperation(forward, reverse, location, { persist: false });
   }
 });
 
@@ -76,10 +78,20 @@ async function viewTransition<T>(fn: () => T): Promise<T> {
   }
 }
 
+const cardCache = new Map<number, CardData>();
+
+let nextCardKey = 0;
+
+// TODO refactor to somewhere else
+function makeCard(id: number): Card {
+  const data = checked(cardCache.get(id));
+  return { ...data, key: nextCardKey++ };
+}
+
 const ctx = computed<ActionContext>(() => ({
   store,
-  revisionCache: new Map(),
   makeCard,
+  cacheCard: (card) => cardCache.set(card.id, card),
   setStatus,
   ask: chooser.value!.ask,
   opLogReverse,
@@ -138,11 +150,11 @@ async function performAction(actionFn: UserActionFn) {
     if (forward) {
       const location = store.currentLocation;
 
-      const { reverse, revisions } = shouldViewTransition(forward)
+      const reverse = shouldViewTransition(forward)
         ? await viewTransition(() => invokeCommand(ctx.value, forward))
         : invokeCommand(ctx.value, forward);
 
-      pushOperation(forward, reverse, location, revisions);
+      pushOperation(forward, reverse, location);
     }
   } catch (err) {
     setStatus("ERROR");
