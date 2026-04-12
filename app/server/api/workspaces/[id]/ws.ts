@@ -1,10 +1,7 @@
-import { xformMany, type Command } from "@yakatak/operation";
+import { xformMany, type ClientMessage, type ServerMessage } from "@yakatak/operation";
 
-// TODO refactor to operation package
-interface ClientMessage {
-  type: "operation";
-  commands: Command[];
-  fromSeq: number;
+function serialize(msg: ServerMessage): string {
+  return JSON.stringify(msg);
 }
 
 export default defineWebSocketHandler({
@@ -18,14 +15,14 @@ export default defineWebSocketHandler({
     const parsed = new URL(url, "http://dummy");
     const workspaceId = parseInt(parsed.pathname.split("/").at(-2) ?? "", 10);
     if (isNaN(workspaceId)) {
-      peer.send(JSON.stringify({ type: "error", message: "Invalid workspace ID" }));
+      peer.send(serialize({ type: "error", message: "Invalid workspace ID" }));
       peer.close();
       return;
     }
 
     const clientId = parsed.searchParams.get("client");
     if (clientId === null) {
-      peer.send(JSON.stringify({ type: "error", message: "Missing client id" }));
+      peer.send(serialize({ type: "error", message: "Missing client id" }));
       peer.close();
       return;
     }
@@ -39,25 +36,23 @@ export default defineWebSocketHandler({
     peer.subscribe(`workspace:${workspaceId}`);
     peer.context.workspaceId = workspaceId;
 
-    const server = db.getWorkspaceOperations(workspaceId, clientId, fromSeq);
-    if (server.seq < 0) {
-      peer.send(JSON.stringify({ type: "error", message: "Uninitialized workspace" }));
-      peer.close();
-      return;
-    }
-    const { commands, seq } = server;
+    const server = db.getWorkspaceOperations(workspaceId, fromSeq, clientId);
+    if (server) {
+      if (server.excludedCount > 1) {
+        peer.send(serialize({ type: "error", message: "Client with multiple operations" }));
+        peer.close();
+        return;
+      }
 
-    // If we have an operation from this client that it does not know about,
-    // it must have lost our ack (since it has at most one unacked operation).
-    if (server.clientIsPresent) {
-      // TODO implement recovery
-      peer.send(JSON.stringify({ type: "error", message: "Cannot recover from lost ACK" }));
-      peer.close();
-      return;
-    }
+      // If we have an operation from this client that it does not know about,
+      // it must have lost our ack (since it has at most one unacked operation).
+      const ack = server.excludedCount === 1 ? true : undefined;
 
-    // TODO skip if there are no initial operations, like on clean reconnect?
-    peer.send(JSON.stringify({ type: "operation", commands, seq }));
+      if (server.commands.length > 0 || ack) {
+        peer.send(serialize({ type: "server", ops: server.commands, ack, seq: server.seq }));
+      }
+    }
+    peer.send(serialize({ type: "loaded" }));
   },
 
   async message(peer, message) {
@@ -66,48 +61,35 @@ export default defineWebSocketHandler({
     const clientId = peer.context.clientId as string;
     const workspaceId = peer.context.workspaceId as number;
 
-    let data: ClientMessage;
-    try {
-      data = JSON.parse(message.text()) as typeof data;
-    } catch {
-      peer.send(JSON.stringify({ type: "error", message: "Invalid JSON" }));
-      peer.close();
-      return;
-    }
-
-    if (data.type === "operation") {
-      let { commands, fromSeq } = data;
+    const data = JSON.parse(message.text()) as ClientMessage;
+    if (data.type === "client") {
+      let { ops, fromSeq } = data;
       let seq: number | null = null;
       do {
-        // Resequence client commands over any concurrent server commands.
-        const server = db.getWorkspaceOperations(workspaceId, clientId, fromSeq + 1);
+        // Resequence client ops over any concurrent server ops.
+        const server = db.getWorkspaceOperations(workspaceId, fromSeq + 1, clientId);
         if (server) {
-          if (server.clientIsPresent) {
-            peer.send(
-              JSON.stringify({
-                type: "error",
-                message: "Refusing client with concurrent operations",
-              }),
-            );
+          if (server.excludedCount > 0) {
+            peer.send(serialize({ type: "error", message: "Client with multiple operations" }));
             peer.close();
             return;
           }
-          commands = xformMany(commands, server.commands)[0];
+          ops = xformMany(ops, server.commands)[0];
           fromSeq = server.seq;
         }
-        // Try to persist client commands. This may return null if the
+        // Try to persist client ops. This may return null if the
         // workspace is concurrently modified.
-        seq = db.appendWorkspaceOperations(workspaceId, clientId, fromSeq, commands);
+        seq = db.appendWorkspaceOperations(workspaceId, clientId, fromSeq, ops);
       } while (seq == null); // repeat until successful
 
-      peer.send(JSON.stringify({ type: "ack", seq }));
-      // Broadcast transformed client commands to workspace peers.
-      peer.publish(
-        `workspace:${workspaceId}`,
-        JSON.stringify({ type: "operation", commands, seq }),
-      );
+      peer.send(serialize({ type: "server", ack: true, seq }));
+      if (ops.length > 0) {
+        // Broadcast transformed client ops to workspace peers.
+        peer.publish(`workspace:${workspaceId}`, serialize({ type: "server", ops, seq }));
+      }
     } else {
-      peer.send(JSON.stringify({ type: "error", message: "Unknown message type" }));
+      const _unreachable: never = data.type;
+      peer.send(serialize({ type: "error", message: "Unknown message type" }));
       peer.close();
     }
   },

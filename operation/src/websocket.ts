@@ -2,23 +2,27 @@ import type { Command } from "./operations";
 import { xformMany } from "./transformation";
 import { assert } from "./utils";
 
-type OperationMessage = {
-  type: "operation";
-  commands: Command[];
+type OpsAckMessage = {
+  type: "server";
+  ops?: Command[];
+  ack?: boolean;
   seq: number;
 };
 
-type AckMessage = {
-  type: "ack";
-  seq: number;
-};
+type LoadedMessage = { type: "loaded" };
 
 type ErrorMessage = {
   type: "error";
   message: string;
 };
 
-type ServerMessage = OperationMessage | AckMessage | ErrorMessage;
+export type ServerMessage = OpsAckMessage | LoadedMessage | ErrorMessage;
+
+export type ClientMessage = {
+  type: "client";
+  ops: Command[];
+  fromSeq: number;
+};
 
 // Clients connect to workspaces by WebSocket, as implemented by @yakatak/app
 // for /api/workspaces/[id]/ws.
@@ -26,6 +30,8 @@ type ServerMessage = OperationMessage | AckMessage | ErrorMessage;
 export class WebSocketOTClient {
   // Ready for pollServerOperations() to be called.
   onPollReady?: () => void;
+  // Initial batch of server operations have been received.
+  onLoaded?: () => void;
 
   private ws: WebSocket | null = null;
   private error: string | null = null;
@@ -58,12 +64,13 @@ export class WebSocketOTClient {
 
   connect() {
     assert(!this.ws);
-    const url = `${this.url}?client=${this.clientId}&fromSeq=${this.seq + 1}`;
+    const url = `${this.url}?client=${this.clientId}`;
     const ws = new WebSocket(url);
     ws.onopen = () => {
       this.ws = ws;
       this.reconnectAttempt = 0;
-      this.maybeSend();
+      // FIXME server should discard idempotent operation on reconnect
+      this.maybeSendOps();
     };
     ws.onmessage = (e) => this.onMessage(e);
     // WebSocket errors are generally unhelpful, in part due to security
@@ -101,23 +108,27 @@ export class WebSocketOTClient {
     if (commands.length === 0) return;
     [commands, this.server] = xformMany(commands, this.server);
     this.local.push(...commands);
-    this.maybeSend();
+    this.maybeSendOps();
   }
 
   private onMessage(event: MessageEvent) {
     const data = JSON.parse(event.data) as ServerMessage;
-    if (data.type === "operation") {
-      let server = data.commands;
+    if (data.type === "server") {
+      if (data.ack) {
+        this.local.splice(0, this.numSent);
+        this.numSent = 0;
+      }
+      let server = data.ops ?? [];
       [this.local, server] = xformMany(this.local, server);
+      assert(this.seq < data.seq);
       this.seq = data.seq;
+      const ready = this.server.length === 0 && server.length > 0;
       this.server.push(...server);
-      this.maybeSend();
-      if (server.length > 0) this.onPollReady?.();
-    } else if (data.type === "ack") {
-      this.local.splice(0, this.numSent);
-      this.numSent = 0;
-      this.seq = data.seq;
-      this.maybeSend();
+      this.maybeSendOps();
+      if (ready) this.onPollReady?.();
+    } else if (data.type === "loaded") {
+      this.onLoaded?.();
+      delete this.onLoaded;
     } else if (data.type === "error") {
       this.setError(data.message);
     } else {
@@ -125,17 +136,16 @@ export class WebSocketOTClient {
     }
   }
 
-  private maybeSend() {
+  private maybeSendOps() {
     if (!this.ws || this.seq < 0 || this.numSent > 0 || this.local.length === 0) return;
 
     this.numSent = this.local.length;
-    this.ws.send(
-      JSON.stringify({
-        type: "operation",
-        commands: this.local,
-        fromSeq: this.seq,
-      }),
-    );
+    this.send({ type: "client", ops: this.local, fromSeq: this.seq });
+  }
+
+  private send(msg: ClientMessage) {
+    assert(this.ws);
+    this.ws.send(JSON.stringify(msg));
   }
 
   private setError(msg: string) {

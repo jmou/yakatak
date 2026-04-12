@@ -8,6 +8,7 @@ export interface OpLogEntry {
   location: CardLocation;
 }
 
+// Legacy adapter from WebSocketOTClient.
 export class WorkspaceSession {
   private opLog: OpLogEntry[] = [];
   private opLogIndex = 0;
@@ -24,7 +25,7 @@ export class WorkspaceSession {
     const client = new WebSocketOTClient(url, crypto.randomUUID());
 
     return new Promise((resolve, reject) => {
-      client.onPollReady = () => {
+      client.onLoaded = () => {
         try {
           const commands = client.pollServerOperations();
           this.client = client;

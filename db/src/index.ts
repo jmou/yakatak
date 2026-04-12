@@ -468,11 +468,10 @@ export class YakatakDb {
 
     const transaction = this.db.transaction(() => {
       const workspace = createWorkspaceStmt.get()!;
-      // Create the initial operation. Requiring workspaces to be non-empty
-      // simplifies edge cases.
+      // Create the initial operation; it defines the initial seq number.
       // TODO ensure the initial operation cannot be undone
-      const createPileCommand: Command = ["spliceCards", 0, 0, 0, []];
-      insertOperationStmt.run(workspace.id, JSON.stringify(createPileCommand));
+      const command: Command = ["spliceCards", 0, 0, 0, []];
+      insertOperationStmt.run(workspace.id, JSON.stringify(command));
       return workspace;
     });
 
@@ -481,15 +480,14 @@ export class YakatakDb {
 
   getWorkspaceOperations(
     workspaceId: number,
-    client: string,
     fromSeq: number,
-  ): { seq: number; commands: Command[]; clientIsPresent: boolean } {
+    excludeClient: string,
+  ): { seq: number; commands: Command[]; excludedCount: number } | null {
     const stmt = this.db.prepare<
       [string, number, number],
-      { id: number; command: string; includes_client: number }
+      { id: number; command: string; is_client: boolean }
     >(`
-      SELECT id, json(command) AS command,
-        MAX(client = ?) OVER () AS includes_client
+      SELECT id, json(command) AS command, client = ? AS is_client
       FROM operation
       WHERE workspace_id = ? AND id >= ?
       ORDER BY id
@@ -497,16 +495,17 @@ export class YakatakDb {
 
     const commands: Command[] = [];
     let seq;
-    let clientIsPresent = false;
-    for (const row of stmt.all(client, workspaceId, fromSeq)) {
-      commands.push(JSON.parse(row.command));
+    let excludedCount = 0;
+    for (const row of stmt.all(excludeClient, workspaceId, fromSeq)) {
       seq = row.id;
-      clientIsPresent = row.includes_client === 1;
+      if (row.is_client) {
+        excludedCount++;
+      } else {
+        commands.push(JSON.parse(row.command));
+      }
     }
 
-    // TODO seq is dubious
-    if (seq == null) return { seq: fromSeq - 1, commands: [], clientIsPresent: false };
-    return { seq, commands, clientIsPresent };
+    return seq == null ? null : { seq, commands, excludedCount };
   }
 
   appendWorkspaceOperations(
