@@ -7,7 +7,7 @@ export default defineEventHandler(async (event) => {
   const cardUid = params.scrapeId!;
   const tileIndex = parseInt(params.tileIndex!, 10);
 
-  const filePath = db.getTilePath(cardUid, tileIndex);
+  const filePath = await db.getTilePath(cardUid, tileIndex);
   if (!filePath) {
     throw createError({
       statusCode: 404,

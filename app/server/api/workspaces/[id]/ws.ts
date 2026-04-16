@@ -36,7 +36,7 @@ export default defineWebSocketHandler({
     peer.subscribe(`workspace:${workspaceId}`);
     peer.context.workspaceId = workspaceId;
 
-    const server = db.getWorkspaceOperations(workspaceId, fromSeq, clientId);
+    const server = await db.getWorkspaceOperations(workspaceId, fromSeq, clientId);
     if (server) {
       if (server.excludedCount > 1) {
         peer.send(serialize({ type: "error", message: "Client with multiple operations" }));
@@ -67,7 +67,7 @@ export default defineWebSocketHandler({
       let seq: number | null = null;
       do {
         // Resequence client ops over any concurrent server ops.
-        const server = db.getWorkspaceOperations(workspaceId, fromSeq + 1, clientId);
+        const server = await db.getWorkspaceOperations(workspaceId, fromSeq + 1, clientId);
         if (server) {
           if (server.excludedCount > 0) {
             peer.send(serialize({ type: "error", message: "Client with multiple operations" }));
@@ -79,7 +79,7 @@ export default defineWebSocketHandler({
         }
         // Try to persist client ops. This may return null if the
         // workspace is concurrently modified.
-        seq = db.appendWorkspaceOperations(workspaceId, clientId, fromSeq, ops);
+        seq = await db.appendWorkspaceOperations(workspaceId, clientId, fromSeq, ops);
       } while (seq == null); // repeat until successful
 
       peer.send(serialize({ type: "server", ack: true, seq }));
