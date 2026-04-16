@@ -79,6 +79,9 @@ importers:
       '@yakatak/operation':
         specifier: workspace:*
         version: link:../operation
+      '@yakatak/shared':
+        specifier: workspace:*
+        version: link:../shared
       better-sqlite3:
         specifier: ^12.5.0
         version: 12.6.0
@@ -98,6 +101,8 @@ importers:
       vitest:
         specifier: ^4.1.3
         version: 4.1.3(@types/node@25.0.8)(vite@7.3.1(@types/node@25.0.8)(jiti@2.6.1)(terser@5.44.1)(tsx@4.21.0)(yaml@2.8.2))
+
+  shared: {}
 
 packages:
 

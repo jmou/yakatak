@@ -3,6 +3,7 @@ packages:
   - collector
   - db
   - operation
+  - shared
 
 ignoredBuiltDependencies:
   - '@parcel/watcher'

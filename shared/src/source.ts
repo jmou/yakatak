@@ -1,5 +1,3 @@
-// TODO should be importable from the browser
-
 export type PageSource = {
   type: "page";
   url: string;

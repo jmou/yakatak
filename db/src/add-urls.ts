@@ -1,4 +1,4 @@
-import { YakatakDb } from "./index.ts";
+import { YakatakDb } from "./db.ts";
 
 const chunks: Buffer[] = [];
 for await (const chunk of process.stdin) {
