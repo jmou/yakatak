@@ -19,7 +19,7 @@ const elem = defineModel<HTMLElement>("elem");
       <img
         v-for="tileIndex in Array.from({ length: card.numTiles }, (_, i) => i)"
         :key="tileIndex"
-        :src="`/api/scrapes/${card.id}/tiles/${tileIndex}`"
+        :src="`/api/scrapes/${card.uid}/tiles/${tileIndex}`"
         loading="lazy"
       />
     </template>

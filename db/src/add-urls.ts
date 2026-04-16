@@ -1,10 +1,10 @@
 import { YakatakDb } from "./index.ts";
 
-const stdin = await new Promise<string>((resolve) => {
-  const chunks: Buffer[] = [];
-  process.stdin.on("data", (chunk) => chunks.push(chunk));
-  process.stdin.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
-});
+const chunks: Buffer[] = [];
+for await (const chunk of process.stdin) {
+  chunks.push(chunk as Buffer);
+}
+const stdin = Buffer.concat(chunks).toString("utf-8");
 
 async function main() {
   const [, scriptPath, dbPath, ...extraArgs] = process.argv;
@@ -18,7 +18,7 @@ async function main() {
 
   const cardIds: number[] = [];
   for (const url of stdin.split("\n").filter(Boolean)) {
-    const cardId = db.enqueueCard(url);
+    const cardId = await db.enqueueCard(url);
     cardIds.push(cardId);
   }
 

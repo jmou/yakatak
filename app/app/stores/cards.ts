@@ -1,11 +1,7 @@
 export type { CardLocation } from "@yakatak/operation";
 
 export interface Card extends CardData {
-  readonly id: number;
-  readonly url: string | null;
-  readonly title: string | null;
-  readonly numTiles: number;
-  // Unlike id, key will be unique if there are multiple instances of this Card.
+  // Unlike uid, key will be unique if there are multiple instances of this Card.
   // It is regenerated whenever a Card is instantiated.
   readonly key: number;
   scrollY?: number;

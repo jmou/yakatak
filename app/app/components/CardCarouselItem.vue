@@ -10,7 +10,7 @@ const emit = defineEmits<{
 
 const title = computed(() => card?.title ?? "(unknown)");
 
-const imgSrc = computed(() => (card ? `/api/scrapes/${card.id}/thumb` : undefined));
+const imgSrc = computed(() => (card ? `/api/scrapes/${card.uid}/thumb` : undefined));
 
 const style = computed(() => {
   if (!card) return undefined;

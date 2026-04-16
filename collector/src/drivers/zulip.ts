@@ -48,9 +48,9 @@ export async function* collectZulip(context: BrowserContextProxy, url: string) {
 
     visitedMessageIds.push(...messageIds);
 
-    const cardKey = { type: "zulip", messageIds };
+    const source = { type: "zulip", messageIds } as const;
     const title = `${stream}${topic ? " > " + topic : ""}`;
     const style = "#compose { display: none; }";
-    yield await context.captureElement(cardKey, row, { url, title, style, metadata });
+    yield await context.captureElement(source, row, { url, title, style, metadata });
   }
 }

@@ -5,8 +5,11 @@ CREATE TABLE file (
 
 CREATE TABLE card (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  -- e.g., jsonb('{"type": "url", "url": "http://example.com/"}')
-  key BLOB NOT NULL UNIQUE,
+  -- deriveUid(source)
+  uid BLOB NOT NULL UNIQUE,
+  -- e.g., jsonb('{"type": "page", "url": "http://example.com/"}')
+  source BLOB NOT NULL UNIQUE,
+  -- TODO move to detail or remove entirely?
   url TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -58,7 +61,7 @@ CREATE TABLE crawl (
 
 CREATE TABLE collect_job (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  source BLOB NOT NULL UNIQUE,
+  request BLOB NOT NULL UNIQUE,
   domain TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   claimed_at TEXT,

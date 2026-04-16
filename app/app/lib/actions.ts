@@ -108,8 +108,8 @@ export const loadPileFromChosenDeck: UserActionFn = async (ctx) => {
   }
   ctx.setStatus("Loaded", { transient: true });
 
-  const cardIds = revision.cards.map((card) => card.id);
-  return ["spliceCards", ctx.store.activePileIndex, 0, ctx.store.activePile.cards.length, cardIds];
+  const cardUids = revision.cards.map((card) => card.uid);
+  return ["spliceCards", ctx.store.activePileIndex, 0, ctx.store.activePile.cards.length, cardUids];
 };
 
 function restoreLocation(ctx: ActionContext, location: CardLocation) {

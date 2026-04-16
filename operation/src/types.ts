@@ -1,6 +1,6 @@
 export interface PileData {
   name: string;
-  cards: { id: number }[];
+  cards: { uid: string }[];
   pickedCardIndex: number;
 }
 

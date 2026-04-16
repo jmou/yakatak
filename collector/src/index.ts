@@ -114,12 +114,12 @@ class CollectorApp {
 
     await using context = await this.browser.newContext(path.join(dir, "har.zip"));
     let collection;
-    if (job.source.type === "page") {
-      collection = collectPage(context, job.source.url);
-    } else if (job.source.type === "zulip") {
-      collection = collectZulip(context, job.source.url);
+    if (job.request.type === "page") {
+      collection = collectPage(context, job.request.url);
+    } else if (job.request.type === "zulip") {
+      collection = collectZulip(context, job.request.url);
     } else {
-      throw new Error("Unsupported source", job.source);
+      throw new Error(`Unsupported request ${job.request.type}`);
     }
 
     const cardIds = [];
@@ -131,24 +131,27 @@ class CollectorApp {
       const detailImagePath = path.join(dir, `${i}-w1024.png`);
       await fs.writeFile(detailImagePath, detail.image);
 
-      const result = this.db.saveDetail(detail.cardKey, detail.url, detail.title, detailImagePath, {
-        ...detail.metadata,
-        ...jobMetadata,
-      });
+      const result = await this.db.saveDetail(
+        detail.source,
+        detail.url,
+        detail.title,
+        detailImagePath,
+        { ...detail.metadata, ...jobMetadata },
+      );
       cardIds.push(result.cardId);
 
       i++;
     }
 
     // Pages are preallocated into a deck, but Zulip needs its deck to be created.
-    if (job.source.type === "zulip") {
+    if (job.request.type === "zulip") {
       const deck = this.db.createDeck();
       this.db.createRevision(deck.id, cardIds);
     }
 
     if (context.harPath != undefined) {
       await context.close();
-      this.db.saveCrawl(job.source.url, context.harPath, jobMetadata);
+      this.db.saveCrawl(job.request.url, context.harPath, jobMetadata);
     }
     this.db.deleteCollectJob(job.id);
   }

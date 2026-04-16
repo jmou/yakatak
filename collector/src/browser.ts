@@ -1,3 +1,4 @@
+import type { Source } from "@yakatak/db";
 import * as fs from "fs/promises";
 import { join } from "path";
 import type { Browser, BrowserContext, ElementHandle, Page } from "playwright";
@@ -14,11 +15,11 @@ async function searchPath(command: string): Promise<string | undefined> {
 }
 
 export interface CaptureDetail {
-  cardKey: {};
+  source: Source;
   url: string;
   title: string;
   image: Buffer;
-  metadata: any;
+  metadata: Record<string, unknown>;
 }
 
 const VIEWPORT = { width: 1024, height: 768 };
@@ -26,7 +27,7 @@ const VIEWPORT = { width: 1024, height: 768 };
 export async function createBrowserProxy() {
   const executablePath = await searchPath("chromium");
   if (!executablePath) throw new Error("chromium not found in PATH");
-  
+
   const browser = await chromium.launch({
     channel: "chromium",
     executablePath,
@@ -77,16 +78,16 @@ export class BrowserContextProxy {
     return page;
   }
 
-  async captureFullPage(cardKey: {}, page: Page): Promise<CaptureDetail> {
+  async captureFullPage(source: Source, page: Page): Promise<CaptureDetail> {
     const url = page.url();
     const title = await page.title();
     const image = await page.screenshot({ fullPage: true });
     const metadata = { url, title };
-    return { cardKey, url, title, image, metadata };
+    return { source, url, title, image, metadata };
   }
 
   async captureElement(
-    cardKey: {},
+    source: Source,
     elem: ElementHandle,
     options: { url: string; title: string; style?: string; metadata: any },
   ): Promise<CaptureDetail> {
@@ -95,7 +96,7 @@ export class BrowserContextProxy {
     for (let retry = 1; retry <= 5; retry++) {
       try {
         const image = await elem.screenshot({ style, timeout: 10_000 });
-        return { cardKey, url, title, image, metadata };
+        return { source, url, title, image, metadata };
       } catch (error) {
         lastError = error;
         console.warn(`Screenshot attempt ${retry} failed, retrying...`);

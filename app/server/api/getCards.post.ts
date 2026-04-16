@@ -2,7 +2,7 @@
 // returning CardData with the session
 
 interface Body {
-  cardIds: number[];
+  cardUids: string[];
 }
 
 export default defineEventHandler(async (event) => {
@@ -11,5 +11,5 @@ export default defineEventHandler(async (event) => {
 
   const body = await readBody<Body>(event);
 
-  return db.getCards(body.cardIds);
+  return db.getCards(body.cardUids);
 });

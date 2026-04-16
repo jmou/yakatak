@@ -29,7 +29,7 @@ interface StoreInterface {
 
 export interface OperationContext {
   store: StoreInterface;
-  makeCard: (id: number) => { id: number };
+  makeCard: (uid: string) => { uid: string };
 }
 
 // TODO options for presentation seem inappropriate at this layer
@@ -101,14 +101,14 @@ function spliceCards(
   pileIndex: number,
   cardIndex: number,
   deleteCount: number,
-  cardIds: number[],
+  cardUids: string[],
 ): Command {
   const pile = checked(ctx.store.piles[pileIndex]);
-  const cards = cardIds.map((id) => ctx.makeCard(id));
+  const cards = cardUids.map((uid) => ctx.makeCard(uid));
   const oldCards = pile.cards.splice(cardIndex, deleteCount, ...cards);
   pile.pickedCardIndex = Math.max(cardIndex, pile.cards.length - 1);
-  const oldCardIds = oldCards.map(({ id }) => id);
-  return ["spliceCards", pileIndex, cardIndex, cardIds.length, oldCardIds];
+  const oldCardUids = oldCards.map(({ uid }) => uid);
+  return ["spliceCards", pileIndex, cardIndex, cardUids.length, oldCardUids];
 }
 
 const opsByName = {

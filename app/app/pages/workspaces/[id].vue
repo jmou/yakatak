@@ -56,20 +56,20 @@ async function viewTransition<T>(fn: () => T): Promise<T> {
   }
 }
 
-const cardCache = new Map<number, CardData>();
+const cardCache = new Map<string, CardData>();
 
 let nextCardKey = 0;
 
 // TODO refactor to somewhere else
-function makeCard(id: number): Card {
-  const data = checked(cardCache.get(id));
+function makeCard(uid: string): Card {
+  const data = checked(cardCache.get(uid));
   return { ...data, key: nextCardKey++ };
 }
 
 const ctx = computed<ActionContext>(() => ({
   store,
   makeCard,
-  cacheCard: (card) => cardCache.set(card.id, card),
+  cacheCard: (card) => cardCache.set(card.uid, card),
   setStatus,
   ask: chooser.value!.ask,
   opLogReverse,

@@ -2,40 +2,36 @@ import type { Command } from "@yakatak/operation";
 import Database from "better-sqlite3";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { deriveUid, type Source } from "./source.ts";
 
-export interface PageSource {
-  type: "page";
-  url: string;
-}
+// TODO clean up export
+export { type Source };
 
-export interface ZulipSource {
-  type: "zulip";
-  url: string;
-}
-
-export type Source = PageSource | ZulipSource;
-
-export interface CollectJob {
+export type CollectJob = {
   id: number;
   domain: string;
-  source: Source;
-}
+  request: { type: "page" | "zulip"; url: string };
+};
 
-export interface PostprocessJob {
+export type PostprocessJob = {
   id: number;
   detailId: number;
   detailImagePath: string;
-}
+};
 
-interface Card {
-  id: number;
+type Card = {
+  uid: string;
   url: string | null;
   title: string | null;
   numTiles: number;
+};
+
+function decodeUid(uid: Buffer): string {
+  return uid.toString("base64url");
 }
 
-interface File {
-  path: string;
+function encodeUid(s: string): Buffer {
+  return Buffer.from(s, "base64url");
 }
 
 export async function ensureDatabaseSchema(db: Database.Database): Promise<void> {
@@ -71,31 +67,31 @@ export class YakatakDb {
     this.db.close();
   }
 
-  enqueueCard(url: string): number {
+  async enqueueCard(url: string): Promise<number> {
     const selectStmt = this.db.prepare<[string], { id: number }>(`
-      SELECT id FROM card WHERE key = jsonb(?)
+      SELECT id FROM card WHERE source = jsonb(?)
     `);
 
-    const insertCardStmt = this.db.prepare<[string, string], { id: number }>(`
-      INSERT INTO card (key, url)
-      VALUES (jsonb(?), ?)
+    const insertCardStmt = this.db.prepare<[Buffer, string, string], { id: number }>(`
+      INSERT INTO card (uid, source, url)
+      VALUES (?, jsonb(?), ?)
       RETURNING id
     `);
 
     const insertCollectJobStmt = this.db.prepare<[string, string], void>(`
-      INSERT INTO collect_job (source, domain)
+      INSERT INTO collect_job (request, domain)
       VALUES (jsonb(?), ?)
     `);
 
-    const key = JSON.stringify({ type: "page", url } satisfies Source);
+    const { uid, serialized: source } = await deriveUid({ type: "page", url });
     const domain = new URL(url).hostname;
 
     const transaction = this.db.transaction(() => {
-      const existingCard = selectStmt.get(key);
+      const existingCard = selectStmt.get(source);
       if (existingCard) return existingCard.id;
 
-      const card = insertCardStmt.get(key, url)!;
-      insertCollectJobStmt.run(key, domain);
+      const card = insertCardStmt.get(Buffer.from(uid), source, url)!;
+      insertCollectJobStmt.run(source, domain);
       return card.id;
     });
 
@@ -128,7 +124,7 @@ export class YakatakDb {
   ): CollectJob | undefined {
     const claimStmt = this.db.prepare<
       [string, number],
-      { id: number; source: string; domain: string; url: string | null }
+      { id: number; request: string; domain: string; url: string | null }
     >(`
       WITH used_tokens AS (
         SELECT domain, COUNT(*) as count
@@ -148,7 +144,7 @@ export class YakatakDb {
         ORDER BY candidate.created_at ASC
         LIMIT 1
       )
-      RETURNING id, json(source) AS source, domain
+      RETURNING id, json(request) AS request, domain
     `);
 
     const leaseStmt = this.db.prepare<[string, number], void>(`
@@ -162,7 +158,7 @@ export class YakatakDb {
 
       leaseStmt.run(row.domain, leaseDurationSec);
 
-      return { id: row.id, source: JSON.parse(row.source) as Source, domain: row.domain };
+      return { id: row.id, request: JSON.parse(row.request), domain: row.domain };
     });
 
     return transaction();
@@ -236,17 +232,17 @@ export class YakatakDb {
     stmt.run(postprocessJobId);
   }
 
-  saveDetail(
-    cardKey: {},
+  async saveDetail(
+    source: Source,
     url: string | null,
     title: string | null,
     detailImagePath: string,
-    metadata: {},
-  ): { id: number; cardId: number } {
-    const upsertCard = this.db.prepare<[string, string | null], { id: number }>(`
-       INSERT INTO card (key, url)
-       VALUES (jsonb(?), ?)
-       ON CONFLICT(key) DO UPDATE SET url = excluded.url
+    metadata: unknown,
+  ): Promise<{ id: number; cardId: number }> {
+    const upsertCard = this.db.prepare<[Buffer, string, string | null], { id: number }>(`
+       INSERT INTO card (uid, source, url)
+       VALUES (?, jsonb(?), ?)
+       ON CONFLICT(uid) DO UPDATE SET url = excluded.url
        RETURNING id
      `);
 
@@ -271,8 +267,10 @@ export class YakatakDb {
       VALUES (?)
     `);
 
+    const { uid, serialized } = await deriveUid(source);
+
     const transaction = this.db.transaction(() => {
-      const card = upsertCard.get(JSON.stringify(cardKey), url)!;
+      const card = upsertCard.get(Buffer.from(uid), serialized, url)!;
 
       const detailImageFile = ensureFile.get(detailImagePath)!;
 
@@ -332,14 +330,18 @@ export class YakatakDb {
     return stmt.get()!;
   }
 
-  getCards(cardIds: number[]) {
-    const stmt = this.db.prepare<[number], Card>(`
+  getCards(cardUids: string[]): { cards: Card[] } {
+    const stmt = this.db.prepare<
+      [string],
+      { hexUid: string; url: string; title: string; numTiles: number }
+    >(`
       SELECT
-        card.id,
+        uid.value AS hexUid,
         card.url,
         detail.title,
         COUNT(tile.id) AS numTiles
-      FROM card
+      FROM json_each(?) AS uid
+      LEFT JOIN card ON card.uid = unhex(uid.value)
       LEFT JOIN detail ON detail.id = (
         SELECT id FROM detail
         WHERE card_id = card.id
@@ -347,16 +349,18 @@ export class YakatakDb {
         LIMIT 1
       )
       LEFT JOIN tile ON tile.detail_id = detail.id
-      WHERE card.id = ?
-      GROUP BY card.id
+      GROUP BY uid.key
+      ORDER BY uid.key
     `);
 
-    // TODO there is probably a more efficient way to run a single query
-    const cards = cardIds.map((id) => stmt.get(id)!);
-    return { cards };
+    const hexUids = cardUids.map((uid) => encodeUid(uid).toString("hex"));
+    const rows = stmt.all(JSON.stringify(hexUids));
+    return {
+      cards: rows.map((row) => ({ ...row, uid: decodeUid(Buffer.from(row.hexUid, "hex")) })),
+    };
   }
 
-  getRevision(deckId: number, revisionId?: number) {
+  getRevision(deckId: number, revisionId?: number): { id: number; cards: Card[] } | undefined {
     const revisionStmt = this.db.prepare<[number, number], { id: number; card_ids: string }>(`
       SELECT revision.id, json(card_set.card_ids) AS card_ids
       FROM deck
@@ -376,9 +380,12 @@ export class YakatakDb {
       LIMIT 1
     `);
 
-    const cardStmt = this.db.prepare<[number], Card>(`
+    const cardStmt = this.db.prepare<
+      [number],
+      { uid: Buffer; url: string; title: string; numTiles: number }
+    >(`
       SELECT
-        card.id,
+        card.uid,
         card.url,
         detail.title,
         COUNT(tile.id) AS numTiles
@@ -400,7 +407,10 @@ export class YakatakDb {
     if (!revision) return undefined;
 
     const cardIds = JSON.parse(revision.card_ids) as number[];
-    const cards = cardIds.map((id) => cardStmt.get(id)!);
+    const cards = cardIds.map((id) => {
+      const row = cardStmt.get(id)!;
+      return { ...row, uid: decodeUid(row.uid) };
+    });
 
     return { id: revision.id, cards };
   }
@@ -429,30 +439,32 @@ export class YakatakDb {
     return transaction();
   }
 
-  getThumbnailPath(cardId: number): string | undefined {
-    const stmt = this.db.prepare<[number], File>(`
+  getThumbnailPath(cardUid: string): string | undefined {
+    const stmt = this.db.prepare<[Buffer], { path: string }>(`
       SELECT file.path
-      FROM detail
+      FROM card
+      JOIN detail ON detail.card_id = card.id
       JOIN thumbnail ON thumbnail.detail_id = detail.id
       JOIN file ON file.id = thumbnail.file_id
-      WHERE detail.card_id = ?
+      WHERE card.uid = ?
       ORDER BY detail.id DESC
       LIMIT 1
     `);
-    return stmt.get(cardId)?.path;
+    return stmt.get(encodeUid(cardUid))?.path;
   }
 
-  getTilePath(cardId: number, tileIndex: number): string | undefined {
-    const stmt = this.db.prepare<[number, number], File>(`
+  getTilePath(cardUid: string, tileIndex: number): string | undefined {
+    const stmt = this.db.prepare<[Buffer, number], { path: string }>(`
       SELECT file.path
-      FROM detail
+      FROM card
+      JOIN detail ON detail.card_id = card.id
       JOIN tile ON tile.detail_id = detail.id
       JOIN file ON file.id = tile.file_id
-      WHERE detail.card_id = ? AND tile.tile_index = ?
+      WHERE card.uid = ? AND tile.tile_index = ?
       ORDER BY detail.id DESC
       LIMIT 1
     `);
-    return stmt.get(cardId, tileIndex)?.path;
+    return stmt.get(encodeUid(cardUid), tileIndex)?.path;
   }
 
   createWorkspace(): { id: number } {

@@ -2,19 +2,19 @@ import type { Command } from "@yakatak/operation";
 import { WorkspaceSession } from "~/lib/session";
 
 // TODO rework protocol for receiving card data
-async function cacheCards(commands: Command[], cardCache: Map<number, CardData>) {
-  let cardIds = commands.flatMap((cmd) => (cmd[0] === "spliceCards" ? cmd[4] : []));
-  cardIds = [...new Set(cardIds)].filter((id) => !cardCache.has(id));
-  const { cards } = await $fetch(`/api/getCards`, { method: "POST", body: { cardIds } });
+async function cacheCards(commands: Command[], cardCache: Map<string, CardData>) {
+  let cardUids = commands.flatMap((cmd) => (cmd[0] === "spliceCards" ? cmd[4] : []));
+  cardUids = [...new Set(cardUids)].filter((uid) => !cardCache.has(uid));
+  const { cards } = await $fetch(`/api/getCards`, { method: "POST", body: { cardUids } });
   for (const card of cards) {
-    cardCache.set(card.id, card);
+    cardCache.set(card.uid, card);
   }
   return commands;
 }
 
 export function useWorkspaceSession(
   workspaceId: number,
-  cardCache: Map<number, CardData>,
+  cardCache: Map<string, CardData>,
   applyOp: (cmd: Command) => void,
 ) {
   const session = new WorkspaceSession(async (commands: Command[]) => {

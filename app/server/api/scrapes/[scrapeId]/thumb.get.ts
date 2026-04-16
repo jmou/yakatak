@@ -4,9 +4,9 @@ export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig(event);
   const db = await getDb(config.dbPath);
   const params = getRouterParams(event);
-  const cardId = parseInt(params.scrapeId!, 10);
+  const cardUid = params.scrapeId!;
 
-  const filePath = db.getThumbnailPath(cardId);
+  const filePath = db.getThumbnailPath(cardUid);
   if (!filePath) {
     throw createError({
       statusCode: 404,

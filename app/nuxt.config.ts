@@ -14,6 +14,7 @@ export default defineNuxtConfig({
     typeCheck: true,
     tsConfig: {
       compilerOptions: {
+        allowImportingTsExtensions: true,
         erasableSyntaxOnly: true,
         noUncheckedIndexedAccess: true,
       },
@@ -24,6 +25,7 @@ export default defineNuxtConfig({
     typescript: {
       tsConfig: {
         compilerOptions: {
+          allowImportingTsExtensions: true,
           erasableSyntaxOnly: true,
           noUncheckedIndexedAccess: true,
         },
