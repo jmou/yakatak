@@ -79,8 +79,8 @@ export class Postprocessor {
       createTiles(detailImagePath, path.join(dir, "tiles")),
     ]);
 
-    this.db.savePostprocessedFiles(job.detailId, thumbPath, tilePaths);
+    await this.db.savePostprocessedFiles(job.detailId, thumbPath, tilePaths);
 
-    this.db.deletePostprocessJob(job.id);
+    await this.db.deletePostprocessJob(job.id);
   }
 }

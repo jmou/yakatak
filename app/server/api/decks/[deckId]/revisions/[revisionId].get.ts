@@ -10,7 +10,7 @@ export default defineEventHandler(async (event): Promise<Revision> => {
   const deckId = parseInt(params.deckId!, 10);
   const revisionId = params.revisionId === "latest" ? undefined : parseInt(params.revisionId!, 10);
 
-  const revision = db.getRevision(deckId, revisionId);
+  const revision = await db.getRevision(deckId, revisionId);
   if (!revision) {
     throw createError({
       statusCode: 404,

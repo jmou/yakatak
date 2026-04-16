@@ -11,5 +11,5 @@ export default defineEventHandler(async (event) => {
 
   const body = await readBody<Body>(event);
 
-  return db.getCards(body.cardUids);
+  return await db.getCards(body.cardUids);
 });

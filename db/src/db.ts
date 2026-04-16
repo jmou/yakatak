@@ -1,8 +1,10 @@
 import type { Command } from "@yakatak/operation";
 import { deriveUid, type Source } from "@yakatak/shared";
-import Database from "better-sqlite3";
+import BetterSqlite3 from "better-sqlite3";
+import { Kysely, sql, SqliteDialect } from "kysely";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { Database as Schema } from "./schema.ts";
 
 export type CollectJob = {
   id: number;
@@ -31,144 +33,144 @@ function encodeUid(s: string): Buffer {
   return Buffer.from(s, "base64url");
 }
 
-export async function ensureDatabaseSchema(db: Database.Database): Promise<void> {
-  // Heuristic if database is initialized by looking for card table.
-  const tableExists = db
-    .prepare<
-      [],
-      { count: number }
-    >("SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='card'")
+export async function ensureDatabaseSchema(sqlite: BetterSqlite3.Database): Promise<void> {
+  const tableExists = sqlite
+    .prepare<[], { count: number }>(
+      "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='card'",
+    )
     .get();
   if (tableExists!.count > 0) return;
 
   const schemaPath = path.join(import.meta.dirname, "schema.sql");
   const schema = await fs.readFile(schemaPath, "utf-8");
-  db.exec(schema);
+  sqlite.exec(schema);
 
   console.log("Initialized database schema");
 }
 
 export class YakatakDb {
-  private db: Database.Database;
+  private sqlite: BetterSqlite3.Database;
+  private db: Kysely<Schema>;
 
   constructor(dbPath: string) {
-    this.db = new Database(dbPath);
-    this.db.pragma("foreign_keys = ON");
+    this.sqlite = new BetterSqlite3(dbPath);
+    this.sqlite.pragma("foreign_keys = ON");
+    this.db = new Kysely<Schema>({
+      dialect: new SqliteDialect({ database: this.sqlite }),
+    });
   }
 
   async init() {
-    return ensureDatabaseSchema(this.db);
+    return ensureDatabaseSchema(this.sqlite);
   }
 
-  close() {
-    this.db.close();
+  async close(): Promise<void> {
+    await this.db.destroy();
   }
 
   async enqueueCard(url: string): Promise<number> {
-    const selectStmt = this.db.prepare<[string], { id: number }>(`
-      SELECT id FROM card WHERE source = jsonb(?)
-    `);
-
-    const insertCardStmt = this.db.prepare<[Buffer, string, string], { id: number }>(`
-      INSERT INTO card (uid, source, url)
-      VALUES (?, jsonb(?), ?)
-      RETURNING id
-    `);
-
-    const insertCollectJobStmt = this.db.prepare<[string, string], void>(`
-      INSERT INTO collect_job (request, domain)
-      VALUES (jsonb(?), ?)
-    `);
-
     const { uid, serialized: source } = await deriveUid({ type: "page", url });
     const domain = new URL(url).hostname;
 
-    const transaction = this.db.transaction(() => {
-      const existingCard = selectStmt.get(source);
+    return this.db.transaction().execute(async (trx) => {
+      const existingCard = await trx
+        .selectFrom("card")
+        .select("id")
+        .where("source", "=", sql<Buffer>`jsonb(${source})`)
+        .executeTakeFirst();
       if (existingCard) return existingCard.id;
 
-      const card = insertCardStmt.get(Buffer.from(uid), source, url)!;
-      insertCollectJobStmt.run(source, domain);
+      const card = await trx
+        .insertInto("card")
+        .values({
+          uid: Buffer.from(uid),
+          source: sql<Buffer>`jsonb(${source})`,
+          url,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+
+      await trx
+        .insertInto("collect_job")
+        .values({
+          request: sql<Buffer>`jsonb(${source})`,
+          domain,
+        })
+        .execute();
+
       return card.id;
     });
-
-    return transaction();
   }
 
-  expireDomainTokens(): void {
-    const stmt = this.db.prepare<[], void>(`
-      DELETE FROM domain_token_lease
-      WHERE leased_until <= datetime('now')
-    `);
-    stmt.run();
+  async expireDomainTokens(): Promise<void> {
+    await this.db
+      .deleteFrom("domain_token_lease")
+      .where("leased_until", "<=", sql<string>`datetime('now')`)
+      .execute();
   }
 
-  existsUnclaimedCollectJob(): boolean {
-    const stmt = this.db.prepare<[], { 1: number }>(`
-      SELECT 1
-      FROM collect_job
-      WHERE claimed_at IS NULL
-      LIMIT 1
-    `);
-    const row = stmt.get();
+  async existsUnclaimedCollectJob(): Promise<boolean> {
+    const row = await this.db
+      .selectFrom("collect_job")
+      .select(sql<number>`1`.as("one"))
+      .where("claimed_at", "is", null)
+      .limit(1)
+      .executeTakeFirst();
     return row != null;
   }
 
-  claimCollectJob(
+  async claimCollectJob(
     claimedBy: string,
     tokensPerDomain: number,
     leaseDurationSec: number,
-  ): CollectJob | undefined {
-    const claimStmt = this.db.prepare<
-      [string, number],
-      { id: number; request: string; domain: string; url: string | null }
-    >(`
-      WITH used_tokens AS (
-        SELECT domain, COUNT(*) as count
-        FROM domain_token_lease
-        GROUP BY domain
-      )
-      UPDATE collect_job
-      SET
-        claimed_by = ?,
-        claimed_at = datetime('now')
-      WHERE id = (
-        SELECT candidate.id
-        FROM collect_job candidate
-        LEFT JOIN used_tokens ON used_tokens.domain = candidate.domain
-        WHERE candidate.claimed_at IS NULL
-          AND COALESCE(used_tokens.count, 0) < ?
-        ORDER BY candidate.created_at ASC
-        LIMIT 1
-      )
-      RETURNING id, json(request) AS request, domain
-    `);
+  ): Promise<CollectJob | undefined> {
+    return this.db.transaction().execute(async (trx) => {
+      const result = await sql<{ id: number; request: string; domain: string }>`
+        WITH used_tokens AS (
+          SELECT domain, COUNT(*) as count
+          FROM domain_token_lease
+          GROUP BY domain
+        )
+        UPDATE collect_job
+        SET
+          claimed_by = ${claimedBy},
+          claimed_at = datetime('now')
+        WHERE id = (
+          SELECT candidate.id
+          FROM collect_job candidate
+          LEFT JOIN used_tokens ON used_tokens.domain = candidate.domain
+          WHERE candidate.claimed_at IS NULL
+            AND COALESCE(used_tokens.count, 0) < ${tokensPerDomain}
+          ORDER BY candidate.created_at ASC
+          LIMIT 1
+        )
+        RETURNING id, json(request) AS request, domain
+      `.execute(trx);
 
-    const leaseStmt = this.db.prepare<[string, number], void>(`
-      INSERT INTO domain_token_lease (domain, leased_until)
-      VALUES (?, datetime('now', '+' || ? || ' seconds'))
-    `);
-
-    const transaction = this.db.transaction(() => {
-      const row = claimStmt.get(claimedBy, tokensPerDomain);
+      const row = result.rows[0];
       if (!row) return undefined;
 
-      leaseStmt.run(row.domain, leaseDurationSec);
+      await trx
+        .insertInto("domain_token_lease")
+        .values({
+          domain: row.domain,
+          leased_until: sql<string>`datetime('now', '+' || ${leaseDurationSec} || ' seconds')`,
+        })
+        .execute();
 
       return { id: row.id, request: JSON.parse(row.request), domain: row.domain };
     });
-
-    return transaction();
   }
 
-  claimPostprocessJob(claimedBy: string): PostprocessJob | undefined {
-    const stmt = this.db.prepare<
-      [string],
-      { id: number; detail_id: number; detail_image_path: string }
-    >(`
+  async claimPostprocessJob(claimedBy: string): Promise<PostprocessJob | undefined> {
+    const result = await sql<{
+      id: number;
+      detail_id: number;
+      detail_image_path: string;
+    }>`
       UPDATE postprocess_job
-      SET 
-        claimed_by = ?,
+      SET
+        claimed_by = ${claimedBy},
         claimed_at = datetime('now')
       WHERE id = (
         SELECT id FROM postprocess_job
@@ -182,51 +184,55 @@ export class YakatakDb {
         (SELECT path FROM file WHERE file.id = (
           SELECT image_file_id FROM detail WHERE detail.id = detail_id
         )) as detail_image_path
-    `);
+    `.execute(this.db);
 
-    const row = stmt.get(claimedBy);
+    const row = result.rows[0];
     if (!row) return undefined;
     return { id: row.id, detailId: row.detail_id, detailImagePath: row.detail_image_path };
   }
 
-  savePostprocessedFiles(detailId: number, thumbnailPath: string, tilePaths: string[]): void {
-    const ensureFile = this.db.prepare<[string], { id: number }>(`
-      INSERT INTO file (path)
-      VALUES (?)
-      ON CONFLICT(path) DO UPDATE SET path = excluded.path
-      RETURNING id
-    `);
+  async savePostprocessedFiles(
+    detailId: number,
+    thumbnailPath: string,
+    tilePaths: string[],
+  ): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      const ensureFile = (filePath: string) =>
+        trx
+          .insertInto("file")
+          .values({ path: filePath })
+          .onConflict((oc) =>
+            oc.column("path").doUpdateSet({ path: (eb) => eb.ref("excluded.path") }),
+          )
+          .returning("id")
+          .executeTakeFirstOrThrow();
 
-    const upsertThumbnail = this.db.prepare<[number, number], void>(`
-      INSERT INTO thumbnail (detail_id, file_id)
-      VALUES (?, ?)
-      ON CONFLICT(detail_id) DO UPDATE SET file_id = excluded.file_id
-    `);
-
-    const upsertTile = this.db.prepare<[number, number, number], void>(`
-      INSERT INTO tile (detail_id, tile_index, file_id)
-      VALUES (?, ?, ?)
-      ON CONFLICT(detail_id, tile_index) DO UPDATE SET file_id = excluded.file_id
-    `);
-
-    const transaction = this.db.transaction(() => {
-      const thumbFile = ensureFile.get(thumbnailPath)!;
-      upsertThumbnail.run(detailId, thumbFile.id);
+      const thumbFile = await ensureFile(thumbnailPath);
+      await trx
+        .insertInto("thumbnail")
+        .values({ detail_id: detailId, file_id: thumbFile.id })
+        .onConflict((oc) =>
+          oc.column("detail_id").doUpdateSet({ file_id: (eb) => eb.ref("excluded.file_id") }),
+        )
+        .execute();
 
       for (let i = 0; i < tilePaths.length; i++) {
-        const tileFile = ensureFile.get(tilePaths[i]!)!;
-        upsertTile.run(detailId, i, tileFile.id);
+        const tileFile = await ensureFile(tilePaths[i]!);
+        await trx
+          .insertInto("tile")
+          .values({ detail_id: detailId, tile_index: i, file_id: tileFile.id })
+          .onConflict((oc) =>
+            oc
+              .columns(["detail_id", "tile_index"])
+              .doUpdateSet({ file_id: (eb) => eb.ref("excluded.file_id") }),
+          )
+          .execute();
       }
     });
-
-    transaction();
   }
 
-  deletePostprocessJob(postprocessJobId: number): void {
-    const stmt = this.db.prepare<[number], void>(`
-      DELETE FROM postprocess_job WHERE id = ?
-    `);
-    stmt.run(postprocessJobId);
+  async deletePostprocessJob(postprocessJobId: number): Promise<void> {
+    await this.db.deleteFrom("postprocess_job").where("id", "=", postprocessJobId).execute();
   }
 
   async saveDetail(
@@ -236,108 +242,103 @@ export class YakatakDb {
     detailImagePath: string,
     metadata: unknown,
   ): Promise<{ id: number; cardId: number }> {
-    const upsertCard = this.db.prepare<[Buffer, string, string | null], { id: number }>(`
-       INSERT INTO card (uid, source, url)
-       VALUES (?, jsonb(?), ?)
-       ON CONFLICT(uid) DO UPDATE SET url = excluded.url
-       RETURNING id
-     `);
-
-    const ensureFile = this.db.prepare<[string], { id: number }>(`
-      INSERT INTO file (path)
-      VALUES (?)
-      ON CONFLICT(path) DO UPDATE SET path = excluded.path
-      RETURNING id
-    `);
-
-    const createDetail = this.db.prepare<
-      [number, number, string | null, string],
-      { id: number; card_id: number }
-    >(`
-      INSERT INTO detail (card_id, image_file_id, title, metadata)
-      VALUES (?, ?, ?, jsonb(?))
-      RETURNING id, card_id
-    `);
-
-    const createPostprocessJob = this.db.prepare<[number], void>(`
-      INSERT INTO postprocess_job (detail_id)
-      VALUES (?)
-    `);
-
     const { uid, serialized } = await deriveUid(source);
 
-    const transaction = this.db.transaction(() => {
-      const card = upsertCard.get(Buffer.from(uid), serialized, url)!;
+    return this.db.transaction().execute(async (trx) => {
+      const card = await trx
+        .insertInto("card")
+        .values({
+          uid: Buffer.from(uid),
+          source: sql<Buffer>`jsonb(${serialized})`,
+          url,
+        })
+        .onConflict((oc) =>
+          oc.column("uid").doUpdateSet({ url: (eb) => eb.ref("excluded.url") }),
+        )
+        .returning("id")
+        .executeTakeFirstOrThrow();
 
-      const detailImageFile = ensureFile.get(detailImagePath)!;
+      const detailImageFile = await trx
+        .insertInto("file")
+        .values({ path: detailImagePath })
+        .onConflict((oc) =>
+          oc.column("path").doUpdateSet({ path: (eb) => eb.ref("excluded.path") }),
+        )
+        .returning("id")
+        .executeTakeFirstOrThrow();
 
-      const detail = createDetail.get(
-        card.id,
-        detailImageFile.id,
-        title,
-        JSON.stringify(metadata),
-      )!;
+      const detail = await trx
+        .insertInto("detail")
+        .values({
+          card_id: card.id,
+          image_file_id: detailImageFile.id,
+          title,
+          metadata: sql<Buffer>`jsonb(${JSON.stringify(metadata)})`,
+        })
+        .returning(["id", "card_id"])
+        .executeTakeFirstOrThrow();
 
-      createPostprocessJob.run(detail.id);
+      await trx.insertInto("postprocess_job").values({ detail_id: detail.id }).execute();
 
       return { id: detail.id, cardId: detail.card_id };
     });
-
-    return transaction();
   }
 
-  saveCrawl(url: string, harPath: string, metadata: {}): number {
-    const ensureFile = this.db.prepare<[string], { id: number }>(`
-      INSERT INTO file (path)
-      VALUES (?)
-      ON CONFLICT(path) DO UPDATE SET path = excluded.path
-      RETURNING id
-    `);
+  async saveCrawl(url: string, harPath: string, metadata: {}): Promise<number> {
+    const harFile = await this.db
+      .insertInto("file")
+      .values({ path: harPath })
+      .onConflict((oc) =>
+        oc.column("path").doUpdateSet({ path: (eb) => eb.ref("excluded.path") }),
+      )
+      .returning("id")
+      .executeTakeFirstOrThrow();
 
-    const createCrawl = this.db.prepare<[string, number, string], { id: number }>(`
-      INSERT INTO crawl (url, har_file_id, metadata)
-      VALUES (?, ?, jsonb(?))
-      RETURNING id
-    `);
+    const crawl = await this.db
+      .insertInto("crawl")
+      .values({
+        url,
+        har_file_id: harFile.id,
+        metadata: sql<Buffer>`jsonb(${JSON.stringify(metadata)})`,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
 
-    const harFile = ensureFile.get(harPath)!;
-    const crawl = createCrawl.get(url, harFile.id, JSON.stringify(metadata))!;
     return crawl.id;
   }
 
-  deleteCollectJob(collectJobId: number): void {
-    const stmt = this.db.prepare<[number], void>(`
-      DELETE FROM collect_job WHERE id = ?
-    `);
-    stmt.run(collectJobId);
+  async deleteCollectJob(collectJobId: number): Promise<void> {
+    await this.db.deleteFrom("collect_job").where("id", "=", collectJobId).execute();
   }
 
-  listDecks() {
-    const stmt = this.db.prepare<[], { id: number }>(`
-      SELECT id FROM deck
-    `);
-    return stmt.all();
+  async listDecks(): Promise<{ id: number }[]> {
+    return this.db.selectFrom("deck").select("id").execute();
   }
 
-  createDeck() {
-    const stmt = this.db.prepare<[], { id: number }>(`
-      INSERT INTO deck DEFAULT VALUES
-      RETURNING id
-    `);
-    return stmt.get()!;
+  async createDeck(): Promise<{ id: number }> {
+    return this.db
+      .insertInto("deck")
+      .defaultValues()
+      .returning("id")
+      .executeTakeFirstOrThrow();
   }
 
-  getCards(cardUids: string[]): { cards: Card[] } {
-    const stmt = this.db.prepare<
-      [string],
-      { hexUid: string; url: string; title: string; numTiles: number }
-    >(`
+  async getCards(cardUids: string[]): Promise<{ cards: Card[] }> {
+    const hexUids = cardUids.map((uid) => encodeUid(uid).toString("hex"));
+    const hexUidsJson = JSON.stringify(hexUids);
+
+    const result = await sql<{
+      hexUid: string;
+      url: string | null;
+      title: string | null;
+      numTiles: number;
+    }>`
       SELECT
         uid.value AS hexUid,
         card.url,
         detail.title,
         COUNT(tile.id) AS numTiles
-      FROM json_each(?) AS uid
+      FROM json_each(${hexUidsJson}) AS uid
       LEFT JOIN card ON card.uid = unhex(uid.value)
       LEFT JOIN detail ON detail.id = (
         SELECT id FROM detail
@@ -348,164 +349,170 @@ export class YakatakDb {
       LEFT JOIN tile ON tile.detail_id = detail.id
       GROUP BY uid.key
       ORDER BY uid.key
-    `);
+    `.execute(this.db);
 
-    const hexUids = cardUids.map((uid) => encodeUid(uid).toString("hex"));
-    const rows = stmt.all(JSON.stringify(hexUids));
     return {
-      cards: rows.map((row) => ({ ...row, uid: decodeUid(Buffer.from(row.hexUid, "hex")) })),
+      cards: result.rows.map((row) => ({
+        ...row,
+        uid: decodeUid(Buffer.from(row.hexUid, "hex")),
+      })),
     };
   }
 
-  getRevision(deckId: number, revisionId?: number): { id: number; cards: Card[] } | undefined {
-    const revisionStmt = this.db.prepare<[number, number], { id: number; card_ids: string }>(`
-      SELECT revision.id, json(card_set.card_ids) AS card_ids
-      FROM deck
-      JOIN revision ON deck.id = revision.deck_id
-      JOIN card_set ON revision.card_set_id = card_set.id
-      WHERE deck.id = ?
-      AND revision.id = ?
-    `);
-
-    const latestRevisionStmt = this.db.prepare<[number], { id: number; card_ids: string }>(`
-      SELECT revision.id, json(card_set.card_ids) AS card_ids
-      FROM deck
-      LEFT JOIN revision ON deck.id = revision.deck_id
-      LEFT JOIN card_set ON revision.card_set_id = card_set.id
-      WHERE deck.id = ?
-      ORDER BY revision.id DESC
-      LIMIT 1
-    `);
-
-    const cardStmt = this.db.prepare<
-      [number],
-      { uid: Buffer; url: string; title: string; numTiles: number }
-    >(`
-      SELECT
-        card.uid,
-        card.url,
-        detail.title,
-        COUNT(tile.id) AS numTiles
-      FROM card
-      LEFT JOIN detail ON detail.id = (
-        SELECT id FROM detail
-        WHERE card_id = card.id
-        ORDER BY id DESC
-        LIMIT 1
-      )
-      LEFT JOIN tile ON tile.detail_id = detail.id
-      WHERE card.id = ?
-      GROUP BY card.id
-    `);
-
+  async getRevision(
+    deckId: number,
+    revisionId?: number,
+  ): Promise<{ id: number; cards: Card[] } | undefined> {
     const revision = revisionId
-      ? revisionStmt.get(deckId, revisionId)
-      : latestRevisionStmt.get(deckId);
-    if (!revision) return undefined;
+      ? await this.db
+          .selectFrom("deck")
+          .innerJoin("revision", "revision.deck_id", "deck.id")
+          .innerJoin("card_set", "card_set.id", "revision.card_set_id")
+          .select(["revision.id", sql<string>`json(card_set.card_ids)`.as("card_ids")])
+          .where("deck.id", "=", deckId)
+          .where("revision.id", "=", revisionId)
+          .executeTakeFirst()
+      : await this.db
+          .selectFrom("deck")
+          .leftJoin("revision", "revision.deck_id", "deck.id")
+          .leftJoin("card_set", "card_set.id", "revision.card_set_id")
+          .select(["revision.id", sql<string>`json(card_set.card_ids)`.as("card_ids")])
+          .where("deck.id", "=", deckId)
+          .orderBy("revision.id", "desc")
+          .limit(1)
+          .executeTakeFirst();
+
+    if (!revision || revision.id == null) return undefined;
 
     const cardIds = JSON.parse(revision.card_ids) as number[];
-    const cards = cardIds.map((id) => {
-      const row = cardStmt.get(id)!;
-      return { ...row, uid: decodeUid(row.uid) };
-    });
+    const cards = await Promise.all(
+      cardIds.map(async (id) => {
+        const row = await sql<{
+          uid: Buffer;
+          url: string | null;
+          title: string | null;
+          numTiles: number;
+        }>`
+          SELECT
+            card.uid,
+            card.url,
+            detail.title,
+            COUNT(tile.id) AS numTiles
+          FROM card
+          LEFT JOIN detail ON detail.id = (
+            SELECT id FROM detail
+            WHERE card_id = card.id
+            ORDER BY id DESC
+            LIMIT 1
+          )
+          LEFT JOIN tile ON tile.detail_id = detail.id
+          WHERE card.id = ${id}
+          GROUP BY card.id
+        `
+          .execute(this.db)
+          .then((r) => r.rows[0]!);
+
+        return { ...row, uid: decodeUid(row.uid) };
+      }),
+    );
 
     return { id: revision.id, cards };
   }
 
-  createRevision(deckId: number, cardIds: number[]) {
+  async createRevision(deckId: number, cardIds: number[]): Promise<{ id: number }> {
     const cardIdsJson = JSON.stringify(cardIds);
 
-    const upsertCardSetStmt = this.db.prepare<[string], { id: number }>(`
-      INSERT INTO card_set (card_ids)
-      VALUES (jsonb(?))
-      ON CONFLICT(card_ids) DO UPDATE SET card_ids = card_ids
-      RETURNING id
-    `);
+    return this.db.transaction().execute(async (trx) => {
+      const cardSet = await trx
+        .insertInto("card_set")
+        .values({ card_ids: sql<Buffer>`jsonb(${cardIdsJson})` })
+        .onConflict((oc) =>
+          oc
+            .column("card_ids")
+            .doUpdateSet({ card_ids: (eb) => eb.ref("excluded.card_ids") }),
+        )
+        .returning("id")
+        .executeTakeFirstOrThrow();
 
-    const createRevisionStmt = this.db.prepare<[number, number], { id: number }>(`
-      INSERT INTO revision (deck_id, card_set_id)
-      VALUES (?, ?)
-      RETURNING id
-    `);
-
-    const transaction = this.db.transaction(() => {
-      const cardSet = upsertCardSetStmt.get(cardIdsJson)!;
-      return createRevisionStmt.get(deckId, cardSet.id)!;
+      return trx
+        .insertInto("revision")
+        .values({ deck_id: deckId, card_set_id: cardSet.id })
+        .returning("id")
+        .executeTakeFirstOrThrow();
     });
-
-    return transaction();
   }
 
-  getThumbnailPath(cardUid: string): string | undefined {
-    const stmt = this.db.prepare<[Buffer], { path: string }>(`
-      SELECT file.path
-      FROM card
-      JOIN detail ON detail.card_id = card.id
-      JOIN thumbnail ON thumbnail.detail_id = detail.id
-      JOIN file ON file.id = thumbnail.file_id
-      WHERE card.uid = ?
-      ORDER BY detail.id DESC
-      LIMIT 1
-    `);
-    return stmt.get(encodeUid(cardUid))?.path;
+  async getThumbnailPath(cardUid: string): Promise<string | undefined> {
+    const row = await this.db
+      .selectFrom("card")
+      .innerJoin("detail", "detail.card_id", "card.id")
+      .innerJoin("thumbnail", "thumbnail.detail_id", "detail.id")
+      .innerJoin("file", "file.id", "thumbnail.file_id")
+      .select("file.path")
+      .where("card.uid", "=", encodeUid(cardUid))
+      .orderBy("detail.id", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    return row?.path;
   }
 
-  getTilePath(cardUid: string, tileIndex: number): string | undefined {
-    const stmt = this.db.prepare<[Buffer, number], { path: string }>(`
-      SELECT file.path
-      FROM card
-      JOIN detail ON detail.card_id = card.id
-      JOIN tile ON tile.detail_id = detail.id
-      JOIN file ON file.id = tile.file_id
-      WHERE card.uid = ? AND tile.tile_index = ?
-      ORDER BY detail.id DESC
-      LIMIT 1
-    `);
-    return stmt.get(encodeUid(cardUid), tileIndex)?.path;
+  async getTilePath(cardUid: string, tileIndex: number): Promise<string | undefined> {
+    const row = await this.db
+      .selectFrom("card")
+      .innerJoin("detail", "detail.card_id", "card.id")
+      .innerJoin("tile", "tile.detail_id", "detail.id")
+      .innerJoin("file", "file.id", "tile.file_id")
+      .select("file.path")
+      .where("card.uid", "=", encodeUid(cardUid))
+      .where("tile.tile_index", "=", tileIndex)
+      .orderBy("detail.id", "desc")
+      .limit(1)
+      .executeTakeFirst();
+    return row?.path;
   }
 
-  createWorkspace(): { id: number } {
-    const createWorkspaceStmt = this.db.prepare<[], { id: number }>(`
-      INSERT INTO workspace DEFAULT VALUES
-      RETURNING id
-    `);
+  async createWorkspace(): Promise<{ id: number }> {
+    return this.db.transaction().execute(async (trx) => {
+      const workspace = await trx
+        .insertInto("workspace")
+        .defaultValues()
+        .returning("id")
+        .executeTakeFirstOrThrow();
 
-    const insertOperationStmt = this.db.prepare<[number, string], void>(`
-      INSERT INTO operation (workspace_id, command)
-      VALUES (?, jsonb(?))
-    `);
-
-    const transaction = this.db.transaction(() => {
-      const workspace = createWorkspaceStmt.get()!;
-      // Create the initial operation; it defines the initial seq number.
-      // TODO ensure the initial operation cannot be undone
       const command: Command = ["spliceCards", 0, 0, 0, []];
-      insertOperationStmt.run(workspace.id, JSON.stringify(command));
+      await trx
+        .insertInto("operation")
+        .values({
+          workspace_id: workspace.id,
+          command: sql<Buffer>`jsonb(${JSON.stringify(command)})`,
+        })
+        .execute();
+
       return workspace;
     });
-
-    return transaction();
   }
 
-  getWorkspaceOperations(
+  async getWorkspaceOperations(
     workspaceId: number,
     fromSeq: number,
     excludeClient: string,
-  ): { seq: number; commands: Command[]; excludedCount: number } | null {
-    const stmt = this.db.prepare<
-      [string, number, number],
-      { id: number; command: string; is_client: boolean }
-    >(`
-      SELECT id, json(command) AS command, client = ? AS is_client
-      FROM operation
-      WHERE workspace_id = ? AND id >= ?
-      ORDER BY id
-    `);
+  ): Promise<{ seq: number; commands: Command[]; excludedCount: number } | null> {
+    const rows = await this.db
+      .selectFrom("operation")
+      .select([
+        "id",
+        sql<string>`json(command)`.as("command"),
+        sql<number>`client = ${excludeClient}`.as("is_client"),
+      ])
+      .where("workspace_id", "=", workspaceId)
+      .where("id", ">=", fromSeq)
+      .orderBy("id")
+      .execute();
 
     const commands: Command[] = [];
-    let seq;
+    let seq: number | undefined;
     let excludedCount = 0;
-    for (const row of stmt.all(excludeClient, workspaceId, fromSeq)) {
+    for (const row of rows) {
       seq = row.id;
       if (row.is_client) {
         excludedCount++;
@@ -517,34 +524,36 @@ export class YakatakDb {
     return seq == null ? null : { seq, commands, excludedCount };
   }
 
-  appendWorkspaceOperations(
+  async appendWorkspaceOperations(
     workspaceId: number,
     client: string,
     expectedSeq: number,
     commands: Command[],
-  ): number | null {
-    const seqStmt = this.db.prepare<[number], { seq: number | null }>(`
-      SELECT MAX(id) AS seq FROM operation WHERE workspace_id = ?
-    `);
+  ): Promise<number | null> {
+    return this.db.transaction().execute(async (trx) => {
+      const result = await trx
+        .selectFrom("operation")
+        .select((eb) => eb.fn.max("id").as("seq"))
+        .where("workspace_id", "=", workspaceId)
+        .executeTakeFirst();
 
-    const insertStmt = this.db.prepare<[number, string, string], { id: number }>(`
-      INSERT INTO operation (workspace_id, command, client)
-      VALUES (?, jsonb(?), ?)
-      RETURNING id
-    `);
+      const currentSeq = result?.seq ?? null;
+      if (currentSeq !== expectedSeq) return null;
 
-    const transaction = this.db.transaction(() => {
-      // Fail and allow the caller to retry if expectedSeq is out of date.
-      let seq = seqStmt.get(workspaceId)?.seq ?? null;
-      if (seq !== expectedSeq) return null;
-
+      let lastSeq: number = currentSeq as number;
       for (const command of commands) {
-        const row = insertStmt.get(workspaceId, JSON.stringify(command), client)!;
-        seq = row.id;
+        const row = await trx
+          .insertInto("operation")
+          .values({
+            workspace_id: workspaceId,
+            command: sql<Buffer>`jsonb(${JSON.stringify(command)})`,
+            client,
+          })
+          .returning("id")
+          .executeTakeFirstOrThrow();
+        lastSeq = row.id;
       }
-      return seq;
+      return lastSeq;
     });
-
-    return transaction();
   }
 }

@@ -48,14 +48,14 @@ class CollectorApp {
     await this.disposer.disposeAsync();
   }
 
-  claimJob() {
-    const postprocessJob = this.db.claimPostprocessJob(this.workerId);
+  async claimJob() {
+    const postprocessJob = await this.db.claimPostprocessJob(this.workerId);
     if (postprocessJob) return { type: "postprocess", data: postprocessJob } as const;
 
     if (this.draining) return undefined;
 
-    this.db.expireDomainTokens();
-    const collectJob = this.db.claimCollectJob(
+    await this.db.expireDomainTokens();
+    const collectJob = await this.db.claimCollectJob(
       this.workerId,
       TOKENS_PER_DOMAIN,
       TOKEN_LEASE_DURATION_SEC,
@@ -75,10 +75,10 @@ class CollectorApp {
       }
 
       // Even if we are draining, we can still claim postprocessing jobs.
-      const job = this.claimJob();
+      const job = await this.claimJob();
       if (!job) {
         // Drain if we are oneshot and there are no more collect jobs.
-        if (oneshot && !this.draining && !this.db.existsUnclaimedCollectJob()) {
+        if (oneshot && !this.draining && !(await this.db.existsUnclaimedCollectJob())) {
           this.draining = true;
         }
 
@@ -145,15 +145,15 @@ class CollectorApp {
 
     // Pages are preallocated into a deck, but Zulip needs its deck to be created.
     if (job.request.type === "zulip") {
-      const deck = this.db.createDeck();
-      this.db.createRevision(deck.id, cardIds);
+      const deck = await this.db.createDeck();
+      await this.db.createRevision(deck.id, cardIds);
     }
 
     if (context.harPath != undefined) {
       await context.close();
-      this.db.saveCrawl(job.request.url, context.harPath, jobMetadata);
+      await this.db.saveCrawl(job.request.url, context.harPath, jobMetadata);
     }
-    this.db.deleteCollectJob(job.id);
+    await this.db.deleteCollectJob(job.id);
   }
 }
 
