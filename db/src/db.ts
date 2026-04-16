@@ -50,12 +50,12 @@ export async function ensureDatabaseSchema(sqlite: BetterSqlite3.Database): Prom
 
 export class YakatakDb {
   private sqlite: BetterSqlite3.Database;
-  private kysely: Kysely<Schema>;
+  private db: Kysely<Schema>;
 
   constructor(dbPath: string) {
     this.sqlite = new BetterSqlite3(dbPath);
     this.sqlite.pragma("foreign_keys = ON");
-    this.kysely = new Kysely<Schema>({
+    this.db = new Kysely<Schema>({
       dialect: new SqliteDialect({ database: this.sqlite }),
     });
   }
@@ -65,14 +65,14 @@ export class YakatakDb {
   }
 
   async close(): Promise<void> {
-    await this.kysely.destroy();
+    await this.db.destroy();
   }
 
   async enqueueCard(url: string): Promise<number> {
     const { uid, serialized: source } = await deriveUid({ type: "page", url });
     const domain = new URL(url).hostname;
 
-    return this.kysely.transaction().execute(async (trx) => {
+    return this.db.transaction().execute(async (trx) => {
       const existingCard = await trx
         .selectFrom("card")
         .select("id")
@@ -103,14 +103,14 @@ export class YakatakDb {
   }
 
   async expireDomainTokens(): Promise<void> {
-    await this.kysely
+    await this.db
       .deleteFrom("domain_token_lease")
       .where("leased_until", "<=", sql<string>`datetime('now')`)
       .execute();
   }
 
   async existsUnclaimedCollectJob(): Promise<boolean> {
-    const row = await this.kysely
+    const row = await this.db
       .selectFrom("collect_job")
       .select(sql<number>`1`.as("one"))
       .where("claimed_at", "is", null)
@@ -124,7 +124,7 @@ export class YakatakDb {
     tokensPerDomain: number,
     leaseDurationSec: number,
   ): Promise<CollectJob | undefined> {
-    return this.kysely.transaction().execute(async (trx) => {
+    return this.db.transaction().execute(async (trx) => {
       const result = await sql<{ id: number; request: string; domain: string }>`
         WITH used_tokens AS (
           SELECT domain, COUNT(*) as count
@@ -184,7 +184,7 @@ export class YakatakDb {
         (SELECT path FROM file WHERE file.id = (
           SELECT image_file_id FROM detail WHERE detail.id = detail_id
         )) as detail_image_path
-    `.execute(this.kysely);
+    `.execute(this.db);
 
     const row = result.rows[0];
     if (!row) return undefined;
@@ -196,7 +196,7 @@ export class YakatakDb {
     thumbnailPath: string,
     tilePaths: string[],
   ): Promise<void> {
-    await this.kysely.transaction().execute(async (trx) => {
+    await this.db.transaction().execute(async (trx) => {
       const ensureFile = (filePath: string) =>
         trx
           .insertInto("file")
@@ -232,7 +232,7 @@ export class YakatakDb {
   }
 
   async deletePostprocessJob(postprocessJobId: number): Promise<void> {
-    await this.kysely.deleteFrom("postprocess_job").where("id", "=", postprocessJobId).execute();
+    await this.db.deleteFrom("postprocess_job").where("id", "=", postprocessJobId).execute();
   }
 
   async saveDetail(
@@ -244,7 +244,7 @@ export class YakatakDb {
   ): Promise<{ id: number; cardId: number }> {
     const { uid, serialized } = await deriveUid(source);
 
-    return this.kysely.transaction().execute(async (trx) => {
+    return this.db.transaction().execute(async (trx) => {
       const card = await trx
         .insertInto("card")
         .values({
@@ -285,7 +285,7 @@ export class YakatakDb {
   }
 
   async saveCrawl(url: string, harPath: string, metadata: {}): Promise<number> {
-    const harFile = await this.kysely
+    const harFile = await this.db
       .insertInto("file")
       .values({ path: harPath })
       .onConflict((oc) =>
@@ -294,7 +294,7 @@ export class YakatakDb {
       .returning("id")
       .executeTakeFirstOrThrow();
 
-    const crawl = await this.kysely
+    const crawl = await this.db
       .insertInto("crawl")
       .values({
         url,
@@ -308,15 +308,15 @@ export class YakatakDb {
   }
 
   async deleteCollectJob(collectJobId: number): Promise<void> {
-    await this.kysely.deleteFrom("collect_job").where("id", "=", collectJobId).execute();
+    await this.db.deleteFrom("collect_job").where("id", "=", collectJobId).execute();
   }
 
   async listDecks(): Promise<{ id: number }[]> {
-    return this.kysely.selectFrom("deck").select("id").execute();
+    return this.db.selectFrom("deck").select("id").execute();
   }
 
   async createDeck(): Promise<{ id: number }> {
-    return this.kysely
+    return this.db
       .insertInto("deck")
       .defaultValues()
       .returning("id")
@@ -349,7 +349,7 @@ export class YakatakDb {
       LEFT JOIN tile ON tile.detail_id = detail.id
       GROUP BY uid.key
       ORDER BY uid.key
-    `.execute(this.kysely);
+    `.execute(this.db);
 
     return {
       cards: result.rows.map((row) => ({
@@ -364,7 +364,7 @@ export class YakatakDb {
     revisionId?: number,
   ): Promise<{ id: number; cards: Card[] } | undefined> {
     const revision = revisionId
-      ? await this.kysely
+      ? await this.db
           .selectFrom("deck")
           .innerJoin("revision", "revision.deck_id", "deck.id")
           .innerJoin("card_set", "card_set.id", "revision.card_set_id")
@@ -372,7 +372,7 @@ export class YakatakDb {
           .where("deck.id", "=", deckId)
           .where("revision.id", "=", revisionId)
           .executeTakeFirst()
-      : await this.kysely
+      : await this.db
           .selectFrom("deck")
           .leftJoin("revision", "revision.deck_id", "deck.id")
           .leftJoin("card_set", "card_set.id", "revision.card_set_id")
@@ -409,7 +409,7 @@ export class YakatakDb {
           WHERE card.id = ${id}
           GROUP BY card.id
         `
-          .execute(this.kysely)
+          .execute(this.db)
           .then((r) => r.rows[0]!);
 
         return { ...row, uid: decodeUid(row.uid) };
@@ -422,7 +422,7 @@ export class YakatakDb {
   async createRevision(deckId: number, cardIds: number[]): Promise<{ id: number }> {
     const cardIdsJson = JSON.stringify(cardIds);
 
-    return this.kysely.transaction().execute(async (trx) => {
+    return this.db.transaction().execute(async (trx) => {
       const cardSet = await trx
         .insertInto("card_set")
         .values({ card_ids: sql<Buffer>`jsonb(${cardIdsJson})` })
@@ -443,7 +443,7 @@ export class YakatakDb {
   }
 
   async getThumbnailPath(cardUid: string): Promise<string | undefined> {
-    const row = await this.kysely
+    const row = await this.db
       .selectFrom("card")
       .innerJoin("detail", "detail.card_id", "card.id")
       .innerJoin("thumbnail", "thumbnail.detail_id", "detail.id")
@@ -457,7 +457,7 @@ export class YakatakDb {
   }
 
   async getTilePath(cardUid: string, tileIndex: number): Promise<string | undefined> {
-    const row = await this.kysely
+    const row = await this.db
       .selectFrom("card")
       .innerJoin("detail", "detail.card_id", "card.id")
       .innerJoin("tile", "tile.detail_id", "detail.id")
@@ -472,7 +472,7 @@ export class YakatakDb {
   }
 
   async createWorkspace(): Promise<{ id: number }> {
-    return this.kysely.transaction().execute(async (trx) => {
+    return this.db.transaction().execute(async (trx) => {
       const workspace = await trx
         .insertInto("workspace")
         .defaultValues()
@@ -497,7 +497,7 @@ export class YakatakDb {
     fromSeq: number,
     excludeClient: string,
   ): Promise<{ seq: number; commands: Command[]; excludedCount: number } | null> {
-    const rows = await this.kysely
+    const rows = await this.db
       .selectFrom("operation")
       .select([
         "id",
@@ -530,7 +530,7 @@ export class YakatakDb {
     expectedSeq: number,
     commands: Command[],
   ): Promise<number | null> {
-    return this.kysely.transaction().execute(async (trx) => {
+    return this.db.transaction().execute(async (trx) => {
       const result = await trx
         .selectFrom("operation")
         .select((eb) => eb.fn.max("id").as("seq"))
